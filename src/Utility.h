@@ -483,7 +483,7 @@ namespace hdt {
     template <class Bones> unsigned BannerGridStep(const Bones& bones) {
         bool full = true;
         for (unsigned i = 0; i < 75; ++i) {
-            full &= bones[i] != nullptr;
+            full &= bool(bones[i]);
         }
         if (full) {
             return 1;

@@ -1,4 +1,5 @@
 #include "BannerRuntime.h"
+#include "PhysicsBone.h"
 #include "FSMPBridge.h"
 
 namespace {
@@ -199,7 +200,7 @@ namespace hdt {
         for (auto& instance : m_bannerInstances) {
             if (instance.system && instance.root) {
                 for (auto& base : instance.system->getBones()) {
-                    if (base->m_rig.isStaticOrKinematicObject()) {
+                    if (BP::Bone(base.get()).isFixed()) {
                         continue;
                     }
                     auto* node = static_cast<SkyrimBone*>(base.get())->m_node.get();
@@ -259,8 +260,8 @@ namespace hdt {
             RE::NiPoint3 center{};
             unsigned count = 0;
             for (unsigned i = 0; i < 75; ++i) {
-                auto* bone = instance.bones[i];
-                auto* node = bone ? static_cast<SkyrimBone*>(bone)->m_node.get() : nullptr;
+                auto bone = instance.bones[i];
+                auto* node = bone ? static_cast<SkyrimBone*>(bone.hdtBone())->m_node.get() : nullptr;
                 if (node) {
                     center += node->world.translate;
                     ++count;
@@ -277,8 +278,8 @@ namespace hdt {
             if (!selected && !centerRooms && !anchorRooms) {
                 float extentSquared = 0;
                 for (unsigned i = 0; i < 75; ++i) {
-                    auto* bone = instance.bones[i];
-                    auto* node = bone ? static_cast<SkyrimBone*>(bone)->m_node.get() : nullptr;
+                    auto bone = instance.bones[i];
+                    auto* node = bone ? static_cast<SkyrimBone*>(bone.hdtBone())->m_node.get() : nullptr;
                     if (node) {
                         extentSquared = std::max(extentSquared, (node->world.translate - center).SqrLength());
                     }
@@ -347,21 +348,22 @@ namespace hdt {
         m_damageResetRequested = false;
     }
 
-    std::vector<std::pair<SkinnedMeshBone*, btVector3>> BannerRuntime::CaptureWindForces() {
-        std::vector<std::pair<SkinnedMeshBone*, btVector3>> forces;
+    std::vector<std::pair<BP::Bone, btVector3>> BannerRuntime::CaptureWindForces() {
+        std::vector<std::pair<BP::Bone, btVector3>> forces;
         for (auto& instance : m_bannerInstances) {
             for (auto& bone : instance.system->getBones()) {
-                if (!bone->m_rig.isStaticOrKinematicObject()) {
-                    forces.emplace_back(bone.get(), bone->m_rig.getTotalForce());
+                const BP::Bone bannerBone(bone.get());
+                if (!bannerBone.isFixed()) {
+                    forces.emplace_back(bannerBone, bannerBone.hdtBone()->m_rig.getTotalForce());
                 }
             }
         }
         return forces;
     }
 
-    void BannerRuntime::ApplyWindTwist(const std::vector<std::pair<SkinnedMeshBone*, btVector3>>& forces) {
+    void BannerRuntime::ApplyWindTwist(const std::vector<std::pair<BP::Bone, btVector3>>& forces) {
         for (auto& [bone, before] : forces) {
-            const std::string_view name(bone->m_name.c_str());
+            const std::string_view name(bone.name());
             if (!name.starts_with("BP_FSMP_") || name.empty()) {
                 continue;
             }
@@ -369,15 +371,14 @@ namespace hdt {
             if (column < 0 || column > 4) {
                 continue;
             }
-            auto& rig = bone->m_rig;
-            const auto stockWind = rig.getTotalForce() - before;
-            const float multiplier = BannerWindScaleFactor(bone->m_currentTransform.getScale());
+            const auto stockWind = bone.hdtBone()->m_rig.getTotalForce() - before;
+            const float multiplier = BannerWindScaleFactor(bone.scale());
             const auto wind = stockWind * multiplier;
 
-            rig.applyCentralForce(stockWind * (multiplier - 1.0f));
+            bone.applyForce(stockWind * (multiplier - 1.0f));
             const auto edge = float(column - 2);
-            rig.applyCentralForce(wind * (edge * .225f) +
-                                  rig.getWorldTransform().getBasis().getColumn(0) * (wind.length() * edge * .2f));
+            bone.applyForce(wind * (edge * .225f) +
+                            bone.transform().getBasis().getColumn(0) * (wind.length() * edge * .2f));
         }
     }
 }
@@ -442,13 +443,14 @@ namespace hdt {
             return;
         }
         for (const auto& bone : system->getBones()) {
-            if (!bone->m_rig.isStaticOrKinematicObject()) {
-                const std::string_view weightBone(bone->m_name.c_str());
+            const BP::Bone bannerBone(bone.get());
+            if (!bannerBone.isFixed()) {
+                const std::string_view weightBone(bannerBone.name());
                 if (weightBone.starts_with("BP_FSMP_") || weightBone.starts_with("BP_RopeBone_")) {
-                    BP::ApplyBannerWeight(bone->m_rig, BP::Settings::fBannerWeightMult);
+                    BP::ApplyBannerWeight(bannerBone.hdtBone()->m_rig, BP::Settings::fBannerWeightMult);
                 }
-                bone->m_rig.setAngularFactor(btVector3(0, 0, 0));
-                bone->m_rig.setAngularVelocity(btVector3(0, 0, 0));
+                bannerBone.hdtBone()->m_rig.setAngularFactor(btVector3(0, 0, 0));
+                bannerBone.hdtBone()->m_rig.setAngularVelocity(btVector3(0, 0, 0));
             }
         }
 

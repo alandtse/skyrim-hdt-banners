@@ -1,9 +1,10 @@
 #include "BannerForces.h"
 #include "BannerRuntime.h"
+#include "PhysicsBone.h"
 
 namespace hdt {
     void BannerRuntime::SyncBannerArrows(std::unordered_map<RE::FormID, BannerArrowState>& m_bannerArrows,
-                                         const std::array<SkinnedMeshBone*, 88>& cachedBones,
+                                         const std::array<BP::Bone, 88>& cachedBones,
                                          const std::vector<RE::ProjectileHandle>& flying) {
         if (!m_bannerSystem || m_loading) {
             m_bannerArrows.clear();
@@ -34,14 +35,14 @@ namespace hdt {
         }
         std::unordered_map<RE::FormID, BannerArrowState> next;
         const unsigned gridStep = BannerGridStep(cachedBones);
-        std::array<SkinnedMeshBone*, 75> grid{};
+        std::array<BP::Bone, 75> grid{};
         std::copy_n(cachedBones.begin(), 75, grid.begin());
         btVector3 minimum(BT_LARGE_FLOAT, BT_LARGE_FLOAT, BT_LARGE_FLOAT),
             maximum(-BT_LARGE_FLOAT, -BT_LARGE_FLOAT, -BT_LARGE_FLOAT);
         bool hasGrid = false;
-        for (auto* bone : cachedBones) {
+        for (auto bone : cachedBones) {
             if (bone) {
-                const auto p = bone->m_rig.getWorldTransform().getOrigin();
+                const auto p = bone.position();
                 minimum.setMin(p);
                 maximum.setMax(p);
                 hasGrid = true;
@@ -181,12 +182,12 @@ namespace hdt {
                 continue;
             }
             float best = 2.0f;
-            SkinnedMeshBone* hitBones[3]{};
+            BP::Bone hitBones[3]{};
             float hitWeights[3]{};
             if (!state.hit && delta.length2() > 0.001f) {
                 for (int r = 0; r < 14; r += gridStep) {
                     for (int c = 0; c < 4; c += gridStep) {
-                        SkinnedMeshBone* quad[4]{};
+                        BP::Bone quad[4]{};
                         const int rows[4]{r, r, r + int(gridStep), r + int(gridStep)},
                             cols[4]{c, c + int(gridStep), c, c + int(gridStep)};
                         for (int i = 0; i < 4; ++i) {
@@ -197,9 +198,9 @@ namespace hdt {
                         }
                         const int triangles[2][3]{{0, 2, 1}, {1, 2, 3}};
                         for (const auto& tri : triangles) {
-                            const std::array<btVector3, 3> surface{quad[tri[0]]->m_rig.getWorldTransform().getOrigin(),
-                                                                   quad[tri[1]]->m_rig.getWorldTransform().getOrigin(),
-                                                                   quad[tri[2]]->m_rig.getWorldTransform().getOrigin()};
+                            const std::array<btVector3, 3> surface{quad[tri[0]].position(),
+                                                                   quad[tri[1]].position(),
+                                                                   quad[tri[2]].position()};
                             float distance;
                             btVector3 weights;
                             if (!BannerArrowClothHit(origin, delta, surface,
@@ -234,8 +235,8 @@ namespace hdt {
                 for (unsigned i = 75; i < 87; ++i) {
                     if (cachedBones[i] && cachedBones[i + 1]) {
                         float at, along;
-                        if (BannerRopeHit(origin, delta, cachedBones[i]->m_rig.getWorldTransform().getOrigin(),
-                                          cachedBones[i + 1]->m_rig.getWorldTransform().getOrigin(),
+                        if (BannerRopeHit(origin, delta, cachedBones[i].position(),
+                                          cachedBones[i + 1].position(),
                                           std::max(1.f, 2.f * m_bannerRoot->world.scale), at, along) &&
                             at < best) {
                             best = at;
@@ -245,20 +246,18 @@ namespace hdt {
                     }
                 }
                 if (ropeSegment < 87 && !shaftOnly) {
-                    auto& a = cachedBones[ropeSegment]->m_rig;
-                    auto& b = cachedBones[ropeSegment + 1]->m_rig;
-                    const auto weights = BannerRopeImpactWeights(ropeAlong, !a.isStaticOrKinematicObject(),
-                                                                 !b.isStaticOrKinematicObject());
+                    const auto& a = cachedBones[ropeSegment];
+                    const auto& b = cachedBones[ropeSegment + 1];
+                    const auto weights = BannerRopeImpactWeights(ropeAlong, !a.isFixed(), !b.isFixed());
                     const float impulse = BannerArrowImpactMagnitude(convertNi(velocity).length());
                     for (unsigned j = 0; j < 2; ++j) {
-                        auto& rig = cachedBones[ropeSegment + j]->m_rig;
-                        if (weights[j] <= 0 || rig.isStaticOrKinematicObject()) {
+                        const auto& bone = cachedBones[ropeSegment + j];
+                        if (weights[j] <= 0 || bone.isFixed()) {
                             continue;
                         }
                         const auto kick =
-                            BannerMagicKick(rig.getLinearVelocity(), delta, impulse * rig.getInvMass(), weights[j]);
-                        rig.activate(true);
-                        rig.applyCentralImpulse(kick / rig.getInvMass());
+                            BannerMagicKick(bone.linearVelocity(), delta, impulse * bone.inverseMass(), weights[j]);
+                        bone.applyImpulse(kick / bone.inverseMass());
                     }
                     state.hit = true;
                     state.ropeHit = true;
@@ -273,15 +272,15 @@ namespace hdt {
                                   : delta.normalized() * BannerArrowImpactMagnitude(convertNi(velocity).length());
                     btVector3 contact(0, 0, 0);
                     for (int i = 0; i < 3; ++i) {
-                        contact += hitBones[i]->m_rig.getWorldTransform().getOrigin() * hitWeights[i];
+                        contact += hitBones[i].position() * hitWeights[i];
                     }
                     std::array<float, 75> patchWeights{};
                     float totalWeight = 0;
                     for (size_t i = 0; i < grid.size(); ++i) {
-                        if (!grid[i] || grid[i]->m_rig.isStaticOrKinematicObject()) {
+                        if (!grid[i] || grid[i].isFixed()) {
                             continue;
                         }
-                        const float radius2 = (grid[i]->m_rig.getWorldTransform().getOrigin() - contact).length2();
+                        const float radius2 = (grid[i].position() - contact).length2();
                         if (radius2 >= 120.0f * 120.0f) {
                             continue;
                         }
@@ -291,13 +290,13 @@ namespace hdt {
                     if (totalWeight > 0) {
                         for (size_t i = 0; i < grid.size(); ++i) {
                             if (patchWeights[i] > 0) {
-                                grid[i]->m_rig.applyCentralImpulse(impulse * (patchWeights[i] / totalWeight));
+                                grid[i].applyImpulse(impulse * (patchWeights[i] / totalWeight));
                             }
                         }
                     } else {
                         for (int i = 0; i < 3; ++i) {
-                            if (!hitBones[i]->m_rig.isStaticOrKinematicObject()) {
-                                hitBones[i]->m_rig.applyCentralImpulse(impulse * hitWeights[i]);
+                            if (!hitBones[i].isFixed()) {
+                                hitBones[i].applyImpulse(impulse * hitWeights[i]);
                             }
                         }
                     }
@@ -390,9 +389,9 @@ namespace hdt {
                             state.pinTarget = target;
                             state.pinVelocity.setZero();
                             state.pinned = true;
-                            for (auto* bone : grid) {
-                                if (bone && !bone->m_rig.isStaticOrKinematicObject()) {
-                                    bone->m_rig.setLinearVelocity(bone->m_rig.getLinearVelocity() * 0.15f);
+                            for (auto bone : grid) {
+                                if (bone && !bone.isFixed()) {
+                                    bone.setLinearVelocity(bone.linearVelocity() * 0.15f);
                                 }
                             }
                         }
@@ -446,7 +445,7 @@ namespace hdt {
                         state.pinned = false;
                         continue;
                     }
-                    std::array<SkinnedMeshBone*, 3> bones{};
+                    std::array<BP::Bone, 3> bones{};
                     std::array<btVector3, 3> positions{}, velocities{};
                     std::array<float, 3> inverseMass{};
                     bool valid = true;
@@ -461,9 +460,9 @@ namespace hdt {
                             valid = false;
                             break;
                         }
-                        positions[i] = bones[i]->m_rig.getWorldTransform().getOrigin();
-                        velocities[i] = bones[i]->m_rig.getLinearVelocity();
-                        inverseMass[i] = bones[i]->m_rig.getInvMass();
+                        positions[i] = bones[i].position();
+                        velocities[i] = bones[i].linearVelocity();
+                        inverseMass[i] = bones[i].inverseMass();
                     }
                     if (!valid || !ResolveBannerArrowPin(positions, velocities, inverseMass, state.weights,
                                                          state.pinTarget, state.pinVelocity)) {
@@ -472,13 +471,9 @@ namespace hdt {
                         continue;
                     }
                     for (size_t i = 0; i < 3; ++i) {
-                        auto& rig = bones[i]->m_rig;
-                        auto transform = rig.getWorldTransform();
+                        auto transform = bones[i].transform();
                         transform.setOrigin(positions[i]);
-                        rig.setWorldTransform(transform);
-                        rig.setInterpolationWorldTransform(transform);
-                        rig.setLinearVelocity(velocities[i]);
-                        rig.setInterpolationLinearVelocity(velocities[i]);
+                        bones[i].setState(transform, velocities[i]);
                         instance.previousPositions[state.piercedBones[i]] = positions[i];
                     }
                 }
@@ -909,7 +904,7 @@ namespace hdt {
                 if (!world) {
                     continue;
                 }
-                std::array<SkinnedMeshBone*, 88> bones{};
+                std::array<BP::Bone, 88> bones{};
                 std::array<btVector3, 88> positions{};
                 btVector3 center(0, 0, 0);
                 const unsigned gridStep = BannerGridStep(instance.bones);
@@ -919,12 +914,12 @@ namespace hdt {
                     if (!bones[i]) {
                         continue;
                     }
-                    positions[i] = bones[i]->m_rig.getWorldTransform().getOrigin();
+                    positions[i] = bones[i].position();
                     center += positions[i] / float(boneCount);
                 }
                 for (unsigned i = 75; i < 88; ++i) {
                     if ((bones[i] = instance.bones[i])) {
-                        positions[i] = bones[i]->m_rig.getWorldTransform().getOrigin();
+                        positions[i] = bones[i].position();
                     }
                 }
                 float extent = 0;
@@ -1055,7 +1050,7 @@ namespace hdt {
                     std::array<float, 88> weights{};
                     float totalWeight = 0;
                     for (unsigned i = 5; i < 88; ++i) {
-                        if (bones[i] && !bones[i]->m_rig.isStaticOrKinematicObject()) {
+                        if (bones[i] && !bones[i].isFixed()) {
                             weights[i] = BannerMagicFalloff(
                                 (positions[i] - (effect.blast ? effect.from : contact)).length(), spread);
                             totalWeight += weights[i];
@@ -1068,8 +1063,7 @@ namespace hdt {
                         if (!bones[i]) {
                             continue;
                         }
-                        auto& rig = bones[i]->m_rig;
-                        if (rig.isStaticOrKinematicObject()) {
+                        if (bones[i].isFixed()) {
                             continue;
                         }
                         const float weight = weights[i] / totalWeight;
@@ -1085,11 +1079,10 @@ namespace hdt {
                                 -direction.y() + direction.x() * radial, direction.x() + direction.y() * radial,
                                 std::sqrt(direction.x() * direction.x() + direction.y() * direction.y()) * lift);
                         }
-                        const auto kick = BannerMagicKick(rig.getLinearVelocity(), direction,
-                                                          budget * pulse * rig.getInvMass(), weight);
+                        const auto kick = BannerMagicKick(bones[i].linearVelocity(), direction,
+                                                          budget * pulse * bones[i].inverseMass(), weight);
                         if (kick.length2() > .000001f) {
-                            rig.activate(true);
-                            rig.applyCentralImpulse(kick / rig.getInvMass());
+                            bones[i].applyImpulse(kick / bones[i].inverseMass());
 
                             applied = true;
                         }

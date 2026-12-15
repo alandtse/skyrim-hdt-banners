@@ -1,5 +1,6 @@
 #include "BannerCollision.h"
 #include "BannerRuntime.h"
+#include "PhysicsBone.h"
 
 namespace hdt {
     void BannerRuntime::CollideBannerWithActors() {
@@ -215,19 +216,19 @@ namespace hdt {
                 if (delta.x * delta.x + delta.y * delta.y + delta.z * delta.z > 600.0f * 600.0f) {
                     continue;
                 }
-                std::array<SkinnedMeshBone*, 88> bones{};
+                std::array<BP::Bone, 88> bones{};
                 std::array<btVector3, 88> positions{}, starts{}, velocities{};
                 for (size_t index = 0; index < bones.size(); ++index) {
                     bones[index] = banner.bones[index];
                     if (!bones[index]) {
                         continue;
                     }
-                    positions[index] = bones[index]->m_rig.getWorldTransform().getOrigin();
+                    positions[index] = bones[index].position();
                     starts[index] = banner.worldContactInitialized ? banner.previousPositions[index] : positions[index];
                     if ((positions[index] - starts[index]).length2() > 2048.0f * 2048.0f) {
                         starts[index] = positions[index];
                     }
-                    velocities[index] = bones[index]->m_rig.getLinearVelocity();
+                    velocities[index] = bones[index].linearVelocity();
                 }
                 BannerBounds clothBounds;
                 for (size_t index = 0; index < bones.size(); ++index) {
@@ -253,9 +254,9 @@ namespace hdt {
                     const std::array<btVector3, 3> originalVelocities{velocities[indices[0]], velocities[indices[1]],
                                                                       velocities[indices[2]]};
                     auto speed = originalVelocities;
-                    const std::array<float, 3> inverseMass{bones[indices[0]]->m_rig.getInvMass(),
-                                                           bones[indices[1]]->m_rig.getInvMass(),
-                                                           bones[indices[2]]->m_rig.getInvMass()};
+                    const std::array<float, 3> inverseMass{bones[indices[0]].inverseMass(),
+                                                           bones[indices[1]].inverseMass(),
+                                                           bones[indices[2]].inverseMass()};
                     btVector3 weights(0, 0, 0);
                     const std::array<uint8_t, 3> ids{static_cast<uint8_t>(indices[0]), static_cast<uint8_t>(indices[1]),
                                                      static_cast<uint8_t>(indices[2])};
@@ -321,7 +322,7 @@ namespace hdt {
                             }
                         }
                         for (size_t index = 75; index < 88; ++index) {
-                            if (!bones[index] || bones[index]->m_rig.isStaticOrKinematicObject()) {
+                            if (!bones[index] || bones[index].isFixed()) {
                                 continue;
                             }
                             resolve({index, index, index}, before, capsules[i].capsule, dt, i < bodyCapsuleCount,
@@ -330,16 +331,12 @@ namespace hdt {
                     }
                 }
                 for (size_t index = 0; index < bones.size(); ++index) {
-                    if (!bones[index] || bones[index]->m_rig.isStaticOrKinematicObject()) {
+                    if (!bones[index] || bones[index].isFixed()) {
                         continue;
                     }
-                    auto& rig = bones[index]->m_rig;
-                    auto transform = rig.getWorldTransform();
+                    auto transform = bones[index].transform();
                     transform.setOrigin(positions[index]);
-                    rig.setWorldTransform(transform);
-                    rig.setInterpolationWorldTransform(transform);
-                    rig.setLinearVelocity(velocities[index]);
-                    rig.setInterpolationLinearVelocity(velocities[index]);
+                    bones[index].setState(transform, velocities[index]);
                 }
             }
             next.emplace(ref->GetFormID(), std::move(capsules));
@@ -365,11 +362,11 @@ namespace hdt {
     void BannerRuntime::HoldBannerAnchors() {
         for (auto& instance : m_bannerInstances) {
             for (int column = 0; column < 5; ++column) {
-                auto* base = instance.bones[column];
+                auto base = instance.bones[column];
                 if (!base) {
                     continue;
                 }
-                auto* bone = static_cast<SkyrimBone*>(base);
+                auto* bone = static_cast<SkyrimBone*>(base.hdtBone());
                 auto* node = bone->m_node.get();
                 if (!node || !node->parent) {
                     continue;
@@ -436,15 +433,15 @@ namespace hdt {
         const unsigned gridStep = BannerGridStep(instance.bones);
         const unsigned faceCount = 112 / (gridStep * gridStep);
         const unsigned firstFace = 16 / (gridStep * gridStep);
-        std::array<SkinnedMeshBone*, 75> bones{};
+        std::array<BP::Bone, 75> bones{};
         std::array<btVector3, 75> positions{}, velocities{};
         for (size_t i = 0; i < 75; ++i) {
             bones[i] = instance.bones[i];
             if (!bones[i]) {
                 continue;
             }
-            positions[i] = bones[i]->m_rig.getWorldTransform().getOrigin();
-            velocities[i] = bones[i]->m_rig.getLinearVelocity();
+            positions[i] = bones[i].position();
+            velocities[i] = bones[i].linearVelocity();
         }
         const float scale = instance.root->world.scale, margin = std::max(.25f, .75f * scale);
         const float dt = std::clamp(RE::GetSecondsSinceLastFrame(), 0.f, .1f);
@@ -465,8 +462,8 @@ namespace hdt {
             }
             std::array<btVector3, 3> p{positions[ids[0]], positions[ids[1]], positions[ids[2]]},
                 v{velocities[ids[0]], velocities[ids[1]], velocities[ids[2]]};
-            const std::array<float, 3> mass{bones[ids[0]]->m_rig.getInvMass(), bones[ids[1]]->m_rig.getInvMass(),
-                                            bones[ids[2]]->m_rig.getInvMass()};
+            const std::array<float, 3> mass{bones[ids[0]].inverseMass(), bones[ids[1]].inverseMass(),
+                                            bones[ids[2]].inverseMass()};
             btVector3 point(0, 0, 0);
             for (int i = 0; i < 3; ++i) {
                 point += p[i] * support.weights[i];
@@ -519,7 +516,7 @@ namespace hdt {
             for (int i = 0; i < 3; ++i) {
                 point += positions[ids[i]] * weights[i];
                 before += starts[ids[i]] * weights[i];
-                inverse += bones[ids[i]]->m_rig.getInvMass() * weights[i];
+                inverse += bones[ids[i]].inverseMass() * weights[i];
             }
             if (inverse <= 0) {
                 continue;
@@ -616,7 +613,7 @@ namespace hdt {
             }
             for (size_t i = 10; i < 75; ++i) {
                 auto& wall = instance.wallSupports[i];
-                if (!bones[i] || !wall.active || bones[i]->m_rig.isStaticOrKinematicObject()) {
+                if (!bones[i] || !wall.active || bones[i].isFixed()) {
                     continue;
                 }
                 if (!BannerWallSupportValid(positions[i], wall, margin, scale)) {
@@ -629,13 +626,10 @@ namespace hdt {
             }
         }
         for (size_t i = 0; i < 75; ++i) {
-            if (bones[i] && !bones[i]->m_rig.isStaticOrKinematicObject()) {
-                auto tr = bones[i]->m_rig.getWorldTransform();
+            if (bones[i] && !bones[i].isFixed()) {
+                auto tr = bones[i].transform();
                 tr.setOrigin(positions[i]);
-                bones[i]->m_rig.setWorldTransform(tr);
-                bones[i]->m_rig.setInterpolationWorldTransform(tr);
-                bones[i]->m_rig.setLinearVelocity(velocities[i]);
-                bones[i]->m_rig.setInterpolationLinearVelocity(velocities[i]);
+                bones[i].setState(tr, velocities[i]);
             }
             instance.previousPositions[i] = positions[i];
         }
@@ -662,13 +656,12 @@ namespace hdt {
                 continue;
             }
             if (instance.recoveryNormal.length2() < .5f) {
-                auto* a = instance.bones[0];
-                auto* b = instance.bones[4];
-                auto* c = instance.bones[70];
+                auto a = instance.bones[0];
+                auto b = instance.bones[4];
+                auto c = instance.bones[70];
                 if (a && b && c) {
-                    BannerRecoveryFrame(
-                        a->m_rig.getWorldTransform().getOrigin(), b->m_rig.getWorldTransform().getOrigin(),
-                        c->m_rig.getWorldTransform().getOrigin(), instance.recoveryNormal, instance.recoveryDown);
+                    BannerRecoveryFrame(a.position(), b.position(), c.position(), instance.recoveryNormal,
+                                        instance.recoveryDown);
                 }
             }
             const auto faceStarts = instance.previousPositions;
@@ -681,16 +674,16 @@ namespace hdt {
             for (size_t scan = 0; scan < 88; ++scan) {
                 const size_t index = (recoveryBegin + scan) % 88;
                 const float margin = std::max(.25f, (index < 75 ? .75f : 1.25f) * instance.root->world.scale);
-                auto* bone = instance.bones[index];
+                auto bone = instance.bones[index];
                 if (!bone) {
                     continue;
                 }
                 if (index < 10) {
                     instance.wallSupports[index].active = false;
-                    instance.previousPositions[index] = bone->m_rig.getWorldTransform().getOrigin();
+                    instance.previousPositions[index] = bone.position();
                     continue;
                 }
-                auto position = bone->m_rig.getWorldTransform().getOrigin();
+                auto position = bone.position();
                 auto& history = instance.worldSweeps[index];
                 const bool checkMotion = history.due(position, m_worldProbeCursor, index + owner->GetFormID(),
                                                      instance.wallSupports[index].active);
@@ -700,25 +693,22 @@ namespace hdt {
                 auto& support = instance.wallSupports[index];
                 support.age += std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, 0.1f);
                 bool refreshSupport = false;
-                if (support.active && !bone->m_rig.isStaticOrKinematicObject()) {
+                if (support.active && !bone.isFixed()) {
                     if (!BannerWallSupportValid(position, support, margin, instance.root->world.scale)) {
                         support.active = false;
                     } else {
                         const auto held = HoldBannerWallContact(position, support.normal, support.point, margin,
-                                                                bone->m_rig.getLinearVelocity());
+                                                                bone.linearVelocity());
                         position = held.position;
-                        auto transform = bone->m_rig.getWorldTransform();
+                        auto transform = bone.transform();
                         transform.setOrigin(position);
-                        bone->m_rig.setWorldTransform(transform);
-                        bone->m_rig.setInterpolationWorldTransform(transform);
-                        bone->m_rig.setLinearVelocity(held.velocity);
-                        bone->m_rig.setInterpolationLinearVelocity(held.velocity);
+                        bone.setState(transform, held.velocity);
                         refreshSupport = support.age >= (.20f + .10f * float((index * 37) % 101) / 100.f);
                     }
                 }
                 const bool sweep =
                     checkMotion && !support.active && motion.length2() > 0.0004f && motion.length2() < 40000.0f;
-                if (instance.worldContactInitialized && !bone->m_rig.isStaticOrKinematicObject() &&
+                if (instance.worldContactInitialized && !bone.isFixed() &&
                     (sweep || refreshSupport)) {
                     const auto rayStart = refreshSupport ? position + support.normal * (margin + 1) : start;
                     const auto end = refreshSupport ? position - support.normal * (margin + 1)
@@ -738,18 +728,15 @@ namespace hdt {
                         if (BannerWorldEntryHit(rayStart, end, normal)) {
                             const auto contact =
                                 ProjectBannerWorldContact(rayStart, end, position, normal, pick.rayOutput.hitFraction,
-                                                          margin, bone->m_rig.getLinearVelocity());
+                                                          margin, bone.linearVelocity());
                             position = contact.position;
                             support.point = contact.surface;
                             support.normal = contact.normal;
                             support.age = 0;
                             support.active = true;
-                            auto transform = bone->m_rig.getWorldTransform();
+                            auto transform = bone.transform();
                             transform.setOrigin(position);
-                            bone->m_rig.setWorldTransform(transform);
-                            bone->m_rig.setInterpolationWorldTransform(transform);
-                            bone->m_rig.setLinearVelocity(contact.velocity);
-                            bone->m_rig.setInterpolationLinearVelocity(contact.velocity);
+                            bone.setState(transform, contact.velocity);
                         } else {
                             if (refreshSupport) {
                                 support.active = false;
@@ -759,7 +746,7 @@ namespace hdt {
                         support.active = false;
                     }
                 }
-                if (index < 75 && !support.active && !bone->m_rig.isStaticOrKinematicObject() &&
+                if (index < 75 && !support.active && !bone.isFixed() &&
                     (!instance.worldContactInitialized ||
                      support.age >= (.12f + .06f * float((index * 37) % 101) / 100.f)) &&
                     recoveryQueries + 2 <= recoveryAllowance && recoveryBudget >= 2) {
@@ -802,7 +789,7 @@ namespace hdt {
                             }
                             const auto contact =
                                 ProjectBannerWorldContact(from, to, position, normal, recovery.rayOutput.hitFraction,
-                                                          margin, bone->m_rig.getLinearVelocity());
+                                                          margin, bone.linearVelocity());
                             const float displacement = contact.position.distance2(position);
                             const size_t sideIndex = side < 0 ? 0 : 1;
                             enclosedContacts[sideIndex] = contact;
@@ -836,12 +823,9 @@ namespace hdt {
                         support.point = best.surface;
                         support.normal = best.normal;
                         support.active = true;
-                        auto transform = bone->m_rig.getWorldTransform();
+                        auto transform = bone.transform();
                         transform.setOrigin(position);
-                        bone->m_rig.setWorldTransform(transform);
-                        bone->m_rig.setInterpolationWorldTransform(transform);
-                        bone->m_rig.setLinearVelocity(best.velocity);
-                        bone->m_rig.setInterpolationLinearVelocity(best.velocity);
+                        bone.setState(transform, best.velocity);
                         recovered = true;
                     }
                 }
@@ -863,7 +847,7 @@ namespace hdt {
             }
             for (size_t i = 10; i < 88; ++i) {
                 if (instance.bones[i]) {
-                    const auto finalPosition = instance.bones[i]->m_rig.getWorldTransform().getOrigin();
+                    const auto finalPosition = instance.bones[i].position();
                     if (checkedThisFrame[i] || instance.wallSupports[i].active) {
                         instance.worldSweeps[i].commit(finalPosition);
                     } else {

@@ -2,6 +2,7 @@
 #define BANNER_RUNTIME_H
 #include "hdtSkyrimPhysicsWorld.h"
 #include "BannerCollision.h"
+#include "PhysicsBone.h"
 #include <d3d11.h>
 #include <wrl/client.h>
 
@@ -27,8 +28,8 @@ namespace hdt {
             return m_springs.contains(p);
         }
 
-        void ApplyWindTwist(const std::vector<std::pair<SkinnedMeshBone*, btVector3>>&);
-        std::vector<std::pair<SkinnedMeshBone*, btVector3>> CaptureWindForces();
+        void ApplyWindTwist(const std::vector<std::pair<BP::Bone, btVector3>>&);
+        std::vector<std::pair<BP::Bone, btVector3>> CaptureWindForces();
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*,
                                               RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override;
         void QueueBannerDamageReset();
@@ -67,7 +68,7 @@ namespace hdt {
         void ApplyBannerArrowPins();
         void SyncBannerDamage();
         void SyncBannerArrows(std::unordered_map<RE::FormID, BannerArrowState>& arrows,
-                              const std::array<SkinnedMeshBone*, 88>& bones,
+                              const std::array<BP::Bone, 88>& bones,
                               const std::vector<RE::ProjectileHandle>& flying);
         RE::ObjectRefHandle m_bannerReference;
         RE::NiPointer<RE::NiNode> m_bannerRoot;
@@ -85,7 +86,7 @@ namespace hdt {
             std::unordered_map<RE::FormID, BannerArrowState> arrows;
             std::array<btVector3, 88> previousPositions{};
             std::array<BP::BannerSweepHistory, 88> worldSweeps{};
-            std::array<SkinnedMeshBone*, 88> bones{};
+            std::array<BP::Bone, 88> bones{};
             bool worldContactInitialized = false;
             bool roomResolved = false;
             std::array<BannerWallSupport, 88> wallSupports{};
