@@ -2,6 +2,7 @@
 #define BANNER_RUNTIME_H
 #include "FSMPBridge.h"
 #include "BannerCollision.h"
+#include "BannerWall.h"
 #include "PhysicsBone.h"
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -17,10 +18,12 @@ namespace hdt {
         void Shutdown();
 
         void DestroyBannerSystem(hdt::IPluginSystem*);
+        void SaveBannerPose(hdt::IPluginSystem*);
         void PreStep();
         void ApplyBannerArrowPins();
         void QueueBannerPush(hdt::IPluginSystem*, const btVector3& center, const btVector3& direction, float radius,
                              float falloffPower, float impulse);
+        void KeepBannersOffWalls();
         void ApplyBannerTuning();
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*,
                                               RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override;
@@ -46,6 +49,8 @@ namespace hdt {
         };
 
         void SyncBannerInstance(RE::TESObjectREFR* candidate);
+        // Whether the walls around a banner are there to check. Gives up waiting after a few seconds.
+        bool WallsLoaded(RE::TESObjectREFR* reference);
         void SyncAllBanners();
         void ResolveBannerRooms();
         void SyncBannerMagic();
@@ -106,6 +111,12 @@ namespace hdt {
         hdt::IPluginSystem* m_bannerSystem = nullptr;
         std::vector<std::pair<hdt::IPluginSystem*, hdt::ForceField>> m_pendingFields;
         float m_bannerScanTimer = 0.0f;
+        struct WallCheck {
+            std::chrono::steady_clock::time_point seen = std::chrono::steady_clock::now();
+            std::optional<BannerWallSurface> wall;
+        };
+        // For banners that have no physics system yet.
+        std::unordered_map<RE::FormID, WallCheck> m_wallChecks;
 
         bool m_loading = false;
 
@@ -115,6 +126,8 @@ namespace hdt {
         };
         std::mutex m_windLock;
         std::unordered_map<hdt::IPluginSystem*, std::vector<WindBone>> m_windSystems;
+        // Bone nodes as the model had them before the simulation moved them, parents first.
+        std::unordered_map<hdt::IPluginSystem*, std::vector<std::pair<RE::NiPointer<RE::NiNode>, RE::NiTransform>>> m_savedPoses;
 
         struct BannerInstance {
             RE::ObjectRefHandle reference;
@@ -129,6 +142,7 @@ namespace hdt {
             bool tuned = false;
             bool damageApplied = false;
             std::string damageMask;
+            BannerWallSurface wall;
         };
 
         std::vector<BannerInstance> m_bannerInstances;

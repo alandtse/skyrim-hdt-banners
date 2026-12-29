@@ -31,6 +31,8 @@ namespace BP::Settings {
     inline bool bEnableInterior = true;
     inline int iMaxPhysicsBanners = 64;
     inline float fBannerWeightMult = 1.f;
+    inline bool bDebug = false;
+    inline bool bClearWalls = true;
 
     struct Values {
         bool degradation = true;
@@ -41,6 +43,8 @@ namespace BP::Settings {
         bool interior = true;
         int maxPhysicsBanners = 64;
         float bannerWeightMult = 1.f;
+        bool debug = false;
+        bool clearWalls = true;
     };
 
     inline Values Read(std::istream& input) {
@@ -143,6 +147,14 @@ namespace BP::Settings {
                 auto result = std::from_chars(setting.data(), setting.data() + setting.size(), count);
                 if (result.ec == std::errc{} && result.ptr == setting.data() + setting.size() && count >= 0) {
                     settings.maxPhysicsBanners = count;
+                }
+            } else if (equal(key, "bDebug")) {
+                if (setting == "0" || setting == "1") {
+                    settings.debug = setting == "1";
+                }
+            } else if (equal(key, "bClearWalls")) {
+                if (setting == "0" || setting == "1") {
+                    settings.clearWalls = setting == "1";
                 }
             } else if (equal(key, "fBannerWeightMult")) {
                 float multiplier = 1;

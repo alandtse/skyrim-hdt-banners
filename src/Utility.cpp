@@ -37,6 +37,8 @@ namespace BP::Settings {
         bEnableInterior = true;
         iMaxPhysicsBanners = 64;
         fBannerWeightMult = 1.f;
+        bDebug = false;
+        bClearWalls = true;
         const auto data = DataFolder();
         if (data.empty()) {
             logger::warn("Could not locate BannerPhysics.ini; using defaults");
@@ -55,6 +57,8 @@ namespace BP::Settings {
             bEnableInterior = settings.interior;
             iMaxPhysicsBanners = settings.maxPhysicsBanners;
             fBannerWeightMult = settings.bannerWeightMult;
+            bDebug = settings.debug;
+            bClearWalls = settings.clearWalls;
         }
     }
 }

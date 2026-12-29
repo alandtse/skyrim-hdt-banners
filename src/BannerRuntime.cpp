@@ -136,6 +136,38 @@ namespace hdt {
             m_windSystems.erase(system);
         }
         system->destroy();
+        // The game can reuse the model, and the next wall check and system start from its nodes.
+        if (const auto saved = m_savedPoses.extract(system)) {
+            for (const auto& [node, local] : saved.mapped()) {
+                node->local = local;
+            }
+            for (const auto& [node, local] : saved.mapped()) {
+                if (node->parent) {
+                    RE::NiUpdateData updateData;
+                    node->UpdateWorldData(&updateData);
+                }
+            }
+        }
+    }
+
+    void BannerRuntime::SaveBannerPose(hdt::IPluginSystem* system) {
+        std::vector<std::pair<int, std::uint32_t>> order;
+        for (std::uint32_t i = 0; i < system->boneCount(); ++i) {
+            int depth = 0;
+            for (const RE::NiAVObject* node = system->boneNode(i); node; node = node->parent) {
+                ++depth;
+            }
+            if (depth) {
+                order.emplace_back(depth, i);
+            }
+        }
+        std::ranges::sort(order);
+        auto& saved = m_savedPoses[system];
+        saved.clear();
+        for (const auto& [depth, index] : order) {
+            auto* node = system->boneNode(index);
+            saved.emplace_back(hdt::make_nismart(node), node->local);
+        }
     }
 
     void BannerRuntime::PreStep() {
@@ -168,6 +200,9 @@ namespace hdt {
 
     void BannerRuntime::BeforeFrame(bool gamePaused) {
         m_loading = BP::loading();
+        if (m_loading) {
+            m_wallChecks.clear();
+        }
         m_stepIdle = gamePaused;
         BP::BeginBannerWorldQueries();
         SnapshotProjectiles();
@@ -192,6 +227,103 @@ namespace hdt {
         }
         m_pendingFields.clear();
         ApplyBannerArrowPins();
+        KeepBannersOffWalls();
+    }
+
+    void BannerRuntime::KeepBannersOffWalls() {
+        // A bone that swings around a corner is let out over a few frames.
+        constexpr float maxPush = 10.f;
+        constexpr float maxSlope = .5f;
+        constexpr int passes = 2;
+        for (auto& instance : m_bannerInstances) {
+            const auto& wall = instance.wall;
+            const std::size_t step = BannerGridStep(instance.bones);
+            if (!instance.system || !step || wall.side == 0) {
+                continue;
+            }
+            const auto moved = [&](std::size_t pin, std::size_t bone) {
+                const auto* node = instance.bones[bone] ? instance.bones[bone].node() : nullptr;
+                return node && (node->world.translate - wall.pins[pin]).SqrLength() > 4.f;
+            };
+            if (moved(0, 0) || moved(1, 4)) {
+                continue;
+            }
+            const auto origin = convertNi(wall.origin), xAxis = convertNi(wall.xAxis), zAxis = convertNi(wall.zAxis);
+            const auto out = convertNi(wall.yAxis) * -wall.side;
+            std::array<hdt::BodyState, 75> bodies{};
+            std::array<btVector3, 75> positions{};
+            std::array<bool, 75> free{};
+            std::array<float, 75> pushed{};
+            for (std::size_t i = 0; i < positions.size(); ++i) {
+                if (instance.bones[i] && instance.system->getBodyState(instance.bones[i].id(), bodies[i])) {
+                    positions[i] = {bodies[i].position.x, bodies[i].position.y, bodies[i].position.z};
+                    free[i] = !instance.bones[i].isFixed();
+                }
+            }
+            for (const auto& [id, arrow] : instance.arrows) {
+                for (const auto bone : arrow.piercedBones) {
+                    if (arrow.pinned && bone < free.size()) {
+                        free[bone] = false;
+                    }
+                }
+            }
+            for (int pass = 0; pass < passes; ++pass) {
+                for (std::size_t node = 0; node < positions.size(); ++node) {
+                    // The cloth between bones has to stay out as well.
+                    const std::size_t row = node / 5, column = node % 5;
+                    const std::size_t top = row - row % step, left = column - column % step;
+                    const std::size_t bottom = row % step ? top + step : top, right = column % step ? left + step : left;
+                    const std::array<std::size_t, 4> ids{top * 5 + left, top * 5 + right, bottom * 5 + left,
+                                                         bottom * 5 + right};
+                    btVector3 at(0, 0, 0);
+                    float give = 0;
+                    std::array<float, 4> weights{};
+                    bool whole = true;
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        whole = whole && instance.bones[ids[i]];
+                        at += positions[ids[i]] * .25f;
+                        for (const auto other : ids) {
+                            weights[i] += other == ids[i] ? .25f : 0.f;
+                        }
+                        give += free[ids[i]] ? .25f * weights[i] : 0.f;
+                    }
+                    if (!whole || give <= 0) {
+                        continue;
+                    }
+                    const auto offset = at - origin;
+                    const float distance = wall.At(offset.dot(xAxis), offset.dot(zAxis));
+                    if (distance == BannerWallSurface::kNone) {
+                        continue;
+                    }
+                    float depth = kBannerWallMargin - offset.dot(out) - distance;
+                    // The top row can hang inside the wall, and pulling the cloth far out of it would overstretch it.
+                    const float room = maxSlope * wall.drop * static_cast<float>(row);
+                    depth = std::min(depth + wall.folds[node], room - (at - positions[left]).dot(out));
+                    if (depth <= 0) {
+                        continue;
+                    }
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        // Corners that are the same bone share its push.
+                        if (free[ids[i]]) {
+                            const float push = std::min(depth * .25f / give, maxPush - pushed[ids[i]]);
+                            positions[ids[i]] += out * push;
+                            pushed[ids[i]] += push;
+                        }
+                    }
+                }
+            }
+            for (std::size_t i = 0; i < positions.size(); ++i) {
+                if (pushed[i] <= 0) {
+                    continue;
+                }
+                auto& body = bodies[i];
+                btVector3 velocity(body.linearVelocity.x, body.linearVelocity.y, body.linearVelocity.z);
+                velocity -= out * std::min(velocity.dot(out), 0.f);
+                body.position = BP::ToVec3(positions[i]);
+                body.linearVelocity = BP::ToVec3(velocity);
+                instance.system->setBodyState(instance.bones[i].id(), body);
+            }
+        }
     }
 
     void BannerRuntime::ApplyBannerTuning() {
@@ -391,6 +523,7 @@ namespace hdt {
         m_areaHazards.clear();
         m_hazardScanAge = .5f;
         m_bannerInstances.clear();
+        m_wallChecks.clear();
         m_bannerReference = {};
         m_bannerRoot.reset();
         m_bannerSystem = nullptr;
@@ -408,6 +541,31 @@ namespace hdt {
 }
 
 namespace hdt {
+    bool BannerRuntime::WallsLoaded(RE::TESObjectREFR* reference) {
+        constexpr auto patience = std::chrono::seconds(5);
+        constexpr float reach = 200.f;
+        const auto loaded = [](RE::TESObjectCELL* cell) {
+            const auto* data = cell && cell->IsAttached() ? cell->GetRuntimeData().loadedData : nullptr;
+            return data && data->refsFullyLoaded && !data->criticalQueuedRefCount && !data->queuedRefCount;
+        };
+        if (std::chrono::steady_clock::now() - m_wallChecks[reference->GetFormID()].seen > patience) {
+            return true;
+        }
+        auto* cell = reference->GetParentCell();
+        auto* tes = RE::TES::GetSingleton();
+        if (!loaded(cell) || cell->IsInteriorCell() || !tes) {
+            return loaded(cell);
+        }
+        for (const float x : {-reach, reach}) {
+            for (const float y : {-reach, reach}) {
+                if (!loaded(tes->GetCell(reference->GetPosition() + RE::NiPoint3{x, y, 0}))) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     void BannerRuntime::SyncBannerInstance(RE::TESObjectREFR* candidate) {
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* ui = RE::UI::GetSingleton();
@@ -523,7 +681,25 @@ namespace hdt {
             std::sort(candidates.begin(), candidates.end(), [&](auto a, auto b) {
                 return distanceToPlayer(a) < distanceToPlayer(b);
             });
+            BannerWalls walls;
+            constexpr auto wallTimePerFrame = std::chrono::milliseconds(4);
+            std::chrono::steady_clock::duration wallTime{};
+            std::erase_if(m_wallChecks, [&](const auto& check) {
+                return std::ranges::none_of(candidates, [&](auto handle) {
+                    const auto ref = handle.get();
+                    return ref && ref->GetFormID() == check.first;
+                });
+            });
             for (auto handle : candidates) {
+                if (const auto waiting = handle.get(); BP::Settings::bClearWalls && waiting) {
+                    if (!WallsLoaded(waiting.get())) {
+                        continue;
+                    }
+                    if (wallTime > wallTimePerFrame) {
+                        m_bannerScanTimer = 0;
+                        break;
+                    }
+                }
                 if (m_bannerInstances.size() >= static_cast<size_t>(BP::Settings::iMaxPhysicsBanners)) {
                     auto farthest = std::max_element(
                         m_bannerInstances.begin(), m_bannerInstances.end(), [&](const auto& a, const auto& b) {
@@ -542,11 +718,20 @@ namespace hdt {
                 m_bannerReference = {};
                 m_bannerRoot.reset();
                 m_bannerSystem = nullptr;
+                auto* model = ref->Get3D() ? ref->Get3D()->AsNode() : nullptr;
+                auto& wall = m_wallChecks[ref->GetFormID()].wall;
+                if (BP::Settings::bClearWalls && model && !wall) {
+                    const auto start = std::chrono::steady_clock::now();
+                    wall = walls.MoveOut(ref.get(), model);
+                    wallTime += std::chrono::steady_clock::now() - start;
+                }
                 SyncBannerInstance(ref.get());
                 if (m_bannerSystem) {
                     logger::info("Banner system created for reference {:08X}", ref->GetFormID());
                     m_bannerInstances.push_back({m_bannerReference, m_bannerRoot, m_bannerSystem, {}});
                     auto& cached = m_bannerInstances.back();
+                    cached.wall = std::exchange(wall, {}).value_or(BannerWallSurface{});
+                    SaveBannerPose(cached.system);
                     for (size_t i = 0; i < cached.bones.size(); ++i) {
                         const auto name = i < 75 ? "BP_FSMP_" + std::to_string(i / 5) + "_" + std::to_string(i % 5)
                                                  : "BP_RopeBone_" + std::to_string(i - 75);

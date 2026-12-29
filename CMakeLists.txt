@@ -55,6 +55,7 @@ set(SOURCES
     src/BannerCollision.cpp
     src/BannerForces.cpp
     src/BannerDegradation.cpp
+    src/BannerWall.cpp
 )
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
