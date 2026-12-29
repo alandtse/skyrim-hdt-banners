@@ -3,6 +3,46 @@
 #include "PhysicsBone.h"
 
 namespace hdt {
+    namespace {
+        // VR keeps a first and a third person weapon model; the one in the player's hand is the one that swings.
+        const RE::BipedAnim* HeldWeaponBiped(RE::PlayerCharacter* player) {
+            const auto* nodes = player->GetVRNodeData();
+            const RE::BipedAnim* held = nullptr;
+            float gap = -1.0f;
+            for (const bool firstPerson : {false, true}) {
+                const auto* biped = player->GetBiped(firstPerson).get();
+                if (!biped || !nodes) {
+                    continue;
+                }
+                for (const auto& part : biped->objects) {
+                    const auto* weapon = part.item ? part.item->As<RE::TESObjectWEAP>() : nullptr;
+                    if (!weapon || !weapon->IsMelee() || !part.partClone || part.partClone->GetAppCulled()) {
+                        continue;
+                    }
+                    for (const auto& hand : {nodes->LeftMeleeWeaponOffsetNode, nodes->RightMeleeWeaponOffsetNode}) {
+                        if (!hand) {
+                            continue;
+                        }
+                        const float distance =
+                            part.partClone->world.translate.GetDistance(hand->world.translate);
+                        if (gap < 0 || distance < gap) {
+                            gap = distance;
+                            held = biped;
+                        }
+                    }
+                }
+            }
+            return held ? held : player->GetCurrentBiped().get();
+        }
+
+        BannerActorCapsule BannerLocalCapsule(const BannerActorCapsule& capsule, const RE::NiTransform& root) {
+            const auto inverse = root.rotate.Transpose();
+            const auto origin = convertNi(root.translate);
+            return {convertNi(inverse * convertBt(capsule.a - origin)),
+                    convertNi(inverse * convertBt(capsule.b - origin)), capsule.radius};
+        }
+    }
+
     void BannerRuntime::DetectBannerActorHits() {
         if (m_loading || m_bannerInstances.empty()) {
             ClearActorCaches();
@@ -132,7 +172,8 @@ namespace hdt {
             const size_t bodyCapsuleCount = capsules.size();
             if (auto* actor = ref->As<RE::Actor>();
                 actor && actor->AsActorState()->GetWeaponState() == RE::WEAPON_STATE::kDrawn) {
-                const auto& biped = actor->GetCurrentBiped();
+                const bool vrPlayer = REL::Module::IsVR() && actor == player;
+                const auto* biped = vrPlayer ? HeldWeaponBiped(player) : actor->GetCurrentBiped().get();
                 if (biped) {
                     auto* left = actor->GetEquippedObject(true);
                     auto* right = actor->GetEquippedObject(false);
@@ -180,9 +221,28 @@ namespace hdt {
             const auto old = previous.find(ref->GetFormID());
             const auto* attacker = ref->As<RE::Actor>();
             auto& attackCycle = m_bannerAttackCycles[ref->GetFormID()];
-            const bool attacking = attacker && attacker->IsAttacking();
+            // Swinging a VR controller does not set the attack state.
+            if (REL::Module::IsVR() && attacker == player) {
+                float speed = 0;
+                if (old != previous.end() && attackCycle.hasRoot) {
+                    for (size_t i = bodyCapsuleCount; i < std::min(capsules.size(), old->second.size()); ++i) {
+                        if (BannerActorCanSweep(old->second[i], capsules[i])) {
+                            const auto &before = old->second[i].capsule, &current = capsules[i].capsule;
+                            speed = std::max(speed, BannerSwingSpeed(before, current,
+                                                                     BannerLocalCapsule(before, attackCycle.root),
+                                                                     BannerLocalCapsule(current, root->world), dt));
+                        }
+                    }
+                }
+                attackCycle.root = root->world;
+                attackCycle.hasRoot = true;
+                if (attackCycle.swing.update(speed, dt)) {
+                    ++attackCycle.serial;
+                }
+            }
+            const bool attacking = attacker && (attacker->IsAttacking() || attackCycle.swing.active);
             const auto attackState = attacker ? attacker->GetAttackState() : RE::ATTACK_STATE_ENUM::kNone;
-            if (attacking && (!attackCycle.attacking ||
+            if (attacking && !attackCycle.swing.active && (!attackCycle.attacking ||
                               (attackState == RE::ATTACK_STATE_ENUM::kDraw && attackCycle.state != attackState) ||
                               (attackState == RE::ATTACK_STATE_ENUM::kSwing && attackCycle.state != attackState &&
                                attackCycle.state != RE::ATTACK_STATE_ENUM::kDraw))) {

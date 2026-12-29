@@ -180,6 +180,9 @@ namespace hdt {
             RE::ATTACK_STATE_ENUM state = RE::ATTACK_STATE_ENUM::kNone;
             bool attacking = false;
             uint64_t serial = 0;
+            BannerSwingGate swing;
+            RE::NiTransform root;
+            bool hasRoot = false;
         };
 
         std::unordered_map<RE::FormID, BannerAttackCycle> m_bannerAttackCycles;

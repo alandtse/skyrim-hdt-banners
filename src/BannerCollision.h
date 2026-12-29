@@ -275,6 +275,43 @@ namespace hdt {
                         (before.capsule.b - current.capsule.b).length2()) < 2048.0f * 2048.0f;
     }
 
+    // The smaller of the world and body-relative speeds, so walking, turning and looking around are not swings.
+    inline float BannerSwingSpeed(const BannerActorCapsule& before, const BannerActorCapsule& current,
+                                  const BannerActorCapsule& localBefore, const BannerActorCapsule& localCurrent,
+                                  float elapsed) {
+        const float a = std::min((current.a - before.a).length(), (localCurrent.a - localBefore.a).length());
+        const float b = std::min((current.b - before.b).length(), (localCurrent.b - localBefore.b).length());
+        return std::max(a, b) / elapsed;
+    }
+
+    struct BannerSwingGate {
+        bool active = false;
+        unsigned fastFrames = 0;
+        float slowTime = 0;
+
+        // Units per second at the weapon's fastest end; one unit is about 1.4 cm.
+        static constexpr float kStartSpeed = 210.0f, kStopSpeed = 105.0f, kTrackingJump = 4000.0f;
+        static constexpr float kStopSeconds = 0.05f;
+
+        // Returns true when a new swing starts.
+        bool update(float speed, float elapsed) {
+            if (!std::isfinite(speed) || speed > kTrackingJump) {
+                fastFrames = 0;
+                return false;
+            }
+            if (active) {
+                slowTime = speed < kStopSpeed ? slowTime + elapsed : 0;
+                if (slowTime >= kStopSeconds) {
+                    *this = {};
+                }
+                return false;
+            }
+            fastFrames = speed >= kStartSpeed ? fastFrames + 1 : 0;
+            active = fastFrames >= 2;
+            return active;
+        }
+    };
+
     inline bool MakeBannerWeaponCapsule(const btVector3& minimum, const btVector3& maximum, const btTransform& world,
                                         float scale, BannerActorCapsule& capsule) {
         const auto extent = maximum - minimum;
