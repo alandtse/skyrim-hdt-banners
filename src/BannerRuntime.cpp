@@ -455,7 +455,9 @@ namespace hdt {
                     (root->world.rotate.Transpose() * (center - root->world.translate)) / root->world.scale;
             }
         }
-        auto* system = BP::api()->createSystem(root, {});
+        hdt::SystemOptions options;
+        options.gripFlags = hdt::kGripBones;
+        auto* system = BP::api()->createSystem(root, options);
         if (!system) {
             logger::error("Failed to create world cloth system");
             return;
