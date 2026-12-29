@@ -27,7 +27,6 @@ find_package(Bullet CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(TBB CONFIG REQUIRED)
 find_package(directxtk CONFIG REQUIRED)
-find_package(minhook CONFIG REQUIRED)
 find_path(XBYAK_INCLUDE_DIR xbyak/xbyak.h REQUIRED)
 
 set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
@@ -65,7 +64,7 @@ target_precompile_headers(${PROJECT_NAME} PRIVATE src/PCH.h)
 target_include_directories(${PROJECT_NAME}
     PRIVATE
         src
-        fsmp-abi
+        extern/hdtsmp-api
         "${COMMONLIBSSE_NG_ROOT}/include"
         "${COMMONLIBSSE_NG_ROOT}/extern/openvr/headers"
         "${BULLET_INCLUDE_DIRS}"
@@ -97,16 +96,13 @@ target_link_libraries(${PROJECT_NAME}
         TBB::tbb
         spdlog::spdlog
         Microsoft::DirectXTK
-        minhook::minhook
         d3d11
         d3dcompiler
-        bcrypt
         version
-        dbghelp
         dxgi
 )
 
-file(GLOB_RECURSE LOCAL_HEADERS CONFIGURE_DEPENDS src/*.h fsmp-abi/*.h)
+file(GLOB_RECURSE LOCAL_HEADERS CONFIGURE_DEPENDS src/*.h extern/hdtsmp-api/*.h)
 set_source_files_properties(${SOURCES} PROPERTIES OBJECT_DEPENDS "${LOCAL_HEADERS}")
 
 if(OUTPUT_FOLDER)

@@ -1,77 +1,75 @@
 #ifndef BANNER_PHYSICS_BONE_H
 #define BANNER_PHYSICS_BONE_H
-#include "hdtSkyrimPhysicsWorld.h"
+#include "PluginSystemAPI.h"
+#include <LinearMath/btVector3.h>
 
 namespace BP {
-    // One simulated bone. Callers use only these operations; each maps to a body operation of the
-    // hdtSMP64 plugin API 2.3, so a second backend can replace the hdtSMP64-internals one.
+    inline hdt::Vec3 ToVec3(const btVector3& v) {
+        return {v.x(), v.y(), v.z()};
+    }
+
     class Bone {
     public:
         Bone() = default;
-        Bone(hdt::SkinnedMeshBone* bone) : bone(bone) {}
+        Bone(hdt::IPluginSystem* system, std::uint32_t index) : system(system), index(index) {}
 
         explicit operator bool() const {
-            return bone != nullptr;
+            return system != nullptr;
         }
 
         bool operator==(const Bone&) const = default;
 
-        btTransform transform() const {
-            return bone->m_rig.getWorldTransform();
-        }
-
         btVector3 position() const {
-            return bone->m_rig.getWorldTransform().getOrigin();
+            hdt::BodyState state;
+            return system->getBodyState(index, state) ? btVector3(state.position.x, state.position.y, state.position.z)
+                                                      : btVector3(0, 0, 0);
         }
 
         btVector3 linearVelocity() const {
-            return bone->m_rig.getLinearVelocity();
+            hdt::BodyState state;
+            return system->getBodyState(index, state)
+                       ? btVector3(state.linearVelocity.x, state.linearVelocity.y, state.linearVelocity.z)
+                       : btVector3(0, 0, 0);
         }
 
         float inverseMass() const {
-            return bone->m_rig.getInvMass();
+            return system->getInverseMass(index);
         }
 
         bool isFixed() const {
-            return bone->m_rig.isStaticOrKinematicObject();
+            return system->isBoneKinematic(index);
+        }
+
+        std::uint32_t id() const {
+            return index;
         }
 
         float scale() const {
-            return bone->m_currentTransform.getScale();
+            return system->getBoneScale(index);
         }
 
         const char* name() const {
-            return bone->m_name.c_str();
+            return system->boneName(index);
         }
 
-        void applyImpulse(const btVector3& impulse) const {
-            bone->m_rig.activate(true);
-            bone->m_rig.applyCentralImpulse(impulse);
-        }
-
-        void applyForce(const btVector3& force) const {
-            bone->m_rig.applyCentralForce(force);
-        }
-
-        void setLinearVelocity(const btVector3& velocity) const {
-            bone->m_rig.setLinearVelocity(velocity);
-        }
-
-        // Teleports the body, keeping the interpolation copies consistent.
-        void setState(const btTransform& transform, const btVector3& velocity) const {
-            bone->m_rig.setWorldTransform(transform);
-            bone->m_rig.setInterpolationWorldTransform(transform);
-            bone->m_rig.setLinearVelocity(velocity);
-            bone->m_rig.setInterpolationLinearVelocity(velocity);
-        }
-
-        hdt::SkinnedMeshBone* hdtBone() const {
-            return bone;
+        RE::NiNode* node() const {
+            return system->boneNode(index);
         }
 
     private:
-        hdt::SkinnedMeshBone* bone = nullptr;
+        hdt::IPluginSystem* system = nullptr;
+        std::uint32_t index = 0;
     };
+}
+
+namespace hdt {
+    inline btVector3 convertNi(const RE::NiPoint3& v) {
+        return btVector3(v.x, v.y, v.z);
+    }
+
+    inline RE::NiPoint3 convertBt(const btVector3& v) {
+        return RE::NiPoint3(v.x(), v.y(), v.z());
+    }
 }
 
 #endif

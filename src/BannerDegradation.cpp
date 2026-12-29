@@ -203,8 +203,7 @@ namespace hdt {
                      : "|instant");
         auto& donor = m_damageTextureModels[cacheKey];
         if (!donor) {
-            static std::unordered_map<std::string, size_t> slots;
-            auto [slot, added] = slots.try_emplace(cacheKey, slots.size());
+            auto [slot, added] = m_damageSlots.try_emplace(cacheKey, m_damageSlots.size());
             if (slot->second >= 512) {
                 logger::error("Runtime alpha slot pool full");
                 return false;
@@ -529,7 +528,6 @@ namespace hdt {
                     continue;
                 }
                 const bool firstTry = state.root.get() != root || state.appliedStage != desiredStage;
-                state.root = hdt::make_nismart(root);
                 if (state.appliedStage != desiredStage) {
                     state.transitionAge = state.completedStage >= desiredStage ? kBannerWearTransitionSeconds : 0;
                 }
@@ -559,6 +557,7 @@ namespace hdt {
                     }
                     ++ordinal;
                 }
+                state.root = hdt::make_nismart(root);
                 state.applied = complete && ordinal > 0;
             }
             if (state.applied) {
