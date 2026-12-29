@@ -54,7 +54,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     }
 
     if (skse->IsEditor() || !BP::supportsRuntime(skse->RuntimeVersion())) {
-        logger::critical("Unsupported runtime {}; targets are 1.5.97, 1.6.x and 1.7.104",
+        logger::critical("Unsupported runtime {}; targets are 1.4.15 (VR), 1.5.97, 1.6.x and 1.7.104",
                          skse->RuntimeVersion().string());
         return false;
     }

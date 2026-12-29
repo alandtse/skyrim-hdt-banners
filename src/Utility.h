@@ -158,7 +158,8 @@ namespace BP {
     inline constexpr REL::Version runtimeCurrent{1, 7, 104, 0};
 
     inline constexpr bool supportsRuntime(REL::Version version) {
-        return version == runtimeSE || (version.major() == 1 && version.minor() == 6) || version == runtimeCurrent;
+        return version == runtimeSE || (version.major() == 1 && version.minor() == 4 && version.patch() == 15) ||
+               (version.major() == 1 && version.minor() == 6) || version == runtimeCurrent;
     }
 }
 
