@@ -310,7 +310,8 @@ namespace hdt {
                 }
                 auto detect = [&](const std::array<size_t, 3>& indices, const BannerActorCapsule& before,
                                   const BannerActorCapsule& current, float elapsed, RE::EnchantmentItem* enchantment) {
-                    if (!bones[indices[0]] || !bones[indices[1]] || !bones[indices[2]]) {
+                    if (!bones[indices[0]] || !bones[indices[1]] || !bones[indices[2]] ||
+                        !banner.pose.whole(indices[0], indices[1], indices[2])) {
                         return;
                     }
                     const std::array<btVector3, 3> start{starts[indices[0]], starts[indices[1]], starts[indices[2]]};
@@ -355,6 +356,7 @@ namespace hdt {
                                     ApplyBannerEnchantmentHit(enchantment, banner.reference);
                                 }
                             }
+                            QueueBannerTear(owner->GetFormID(), before.a, before.b, current.a, current.b, state.hits);
                         }
                     }
                 };

@@ -216,6 +216,9 @@ namespace hdt {
                         }
                         const int triangles[2][3]{{0, 2, 1}, {1, 2, 3}};
                         for (const auto& tri : triangles) {
+                            if (!pose.whole(quad[tri[0]], quad[tri[1]], quad[tri[2]])) {
+                                continue;
+                            }
                             const std::array<btVector3, 3> surface{pose.position[quad[tri[0]]],
                                                                    pose.position[quad[tri[1]]],
                                                                    pose.position[quad[tri[2]]]};
@@ -252,7 +255,7 @@ namespace hdt {
                 unsigned ropeSegment = 88;
                 float ropeAlong = 0;
                 for (unsigned i = 75; i < 87; ++i) {
-                    if (pose.valid[i] && pose.valid[i + 1]) {
+                    if (pose.valid[i] && pose.valid[i + 1] && pose.piece[i] == pose.piece[i + 1]) {
                         float at, along;
                         if (BannerRopeHit(origin, delta, pose.position[i], pose.position[i + 1],
                                           std::max(1.f, 2.f * m_bannerRoot->world.scale), at, along) &&
@@ -394,6 +397,461 @@ namespace hdt {
             next.emplace(id, state);
         }
         m_bannerArrows.swap(next);
+    }
+
+
+    namespace {
+        bool SegmentHitsTriangle(const btVector3& p, const btVector3& q, const btVector3& a, const btVector3& b,
+                                 const btVector3& c, float pad) {
+            const btVector3 direction = q - p;
+            const btVector3 edge1 = b - a, edge2 = c - a;
+            const btVector3 h = direction.cross(edge2);
+            const float determinant = edge1.dot(h);
+            if (std::abs(determinant) < 1.0e-6f) {
+                return false;
+            }
+            const float inverse = 1.0f / determinant;
+            const btVector3 s = p - a;
+            const float u = inverse * s.dot(h);
+            if (u < -pad || u > 1.0f + pad) {
+                return false;
+            }
+            const btVector3 qv = s.cross(edge1);
+            const float v = inverse * direction.dot(qv);
+            if (v < -pad || u + v > 1.0f + pad) {
+                return false;
+            }
+            const float t = inverse * edge2.dot(qv);
+            return t >= -pad && t <= 1.0f + pad;
+        }
+    }
+
+    void BannerRuntime::QueueBannerTear(RE::FormID reference, const btVector3& beforeA, const btVector3& beforeB,
+                                        const btVector3& currentA, const btVector3& currentB, unsigned hits) {
+        if (!BP::Settings::bEnableTearing || hits < static_cast<unsigned>(BP::Settings::iTearHits)) {
+            return;
+        }
+        std::lock_guard guard(m_tearLock);
+        if (m_tearRequests.size() >= 32) {
+            return;
+        }
+        if (!m_tearRequests.empty()) {
+            const auto& last = m_tearRequests.back();
+            if (last.reference == reference && (last.currentA - currentA).length2() < 1.0e-6f &&
+                (last.currentB - currentB).length2() < 1.0e-6f) {
+                return;
+            }
+        }
+        m_tearRequests.push_back({reference, beforeA, beforeB, currentA, currentB, hits});
+    }
+
+    bool BannerRuntime::ActorTouchesBanner(const BannerInstance& instance) const {
+        const auto& pose = instance.pose;
+        const auto usable = [&](std::size_t i) { return instance.bones[i] && pose.valid[i]; };
+        BannerBounds cloth;
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            if (usable(i)) {
+                cloth.include(pose.position[i], kBannerTouchDistance);
+            }
+        }
+        const std::size_t step = BannerGridStep(instance.bones);
+        for (const auto& [id, shapes] : m_colliderShapes) {
+            for (const auto& shape : shapes) {
+                BannerBounds bounds;
+                bounds.include(shape.capsule.a, shape.capsule.radius);
+                bounds.include(shape.capsule.b, shape.capsule.radius);
+                if (!cloth.overlaps(bounds)) {
+                    continue;
+                }
+                const auto touches = [&](std::size_t a, std::size_t b, std::size_t c) {
+                    if (!usable(a) || !usable(b) || !usable(c) || !pose.whole(a, b, c)) {
+                        return false;
+                    }
+                    const auto closest = BannerClosestCapsuleTriangle(
+                        shape.capsule, {pose.position[a], pose.position[b], pose.position[c]});
+                    const float reach = shape.capsule.radius + kBannerTouchDistance;
+                    return (closest.cloth - closest.capsule).length2() < reach * reach;
+                };
+                for (std::size_t row = 0; row + step < kBannerClothBones / kBannerColumns; row += step) {
+                    for (std::size_t column = 0; column + step < kBannerColumns; column += step) {
+                        const auto a = row * kBannerColumns + column, b = a + step, c = a + kBannerColumns * step;
+                        if (touches(a, b, c) || touches(b, c + step, c)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    void BannerRuntime::ApplyBannerTearing() {
+        if (!BP::Settings::bEnableTearing || m_loading) {
+            return;
+        }
+        auto* ui = RE::UI::GetSingleton();
+        if (!ui || ui->GameIsPaused()) {
+            return;
+        }
+        const float dt = std::clamp(RE::GetSecondsSinceLastFrame(), 0.f, 0.1f);
+        std::vector<BannerTearRequest> requests;
+        {
+            std::lock_guard guard(m_tearLock);
+            requests.swap(m_tearRequests);
+        }
+        for (auto& instance : m_bannerInstances) {
+            auto* system = instance.system;
+            if (!system) {
+                continue;
+            }
+            const auto count = system->springCount();
+            const auto boneTotal = system->boneCount();
+            std::vector<hdt::SpringInfo> springs(count);
+            std::vector<char> usable(count, 0), cutAlready(count, 0);
+            for (std::uint32_t i = 0; i < count; ++i) {
+                usable[i] = system->getSpring(i, springs[i]) && springs[i].boneA < boneTotal && springs[i].boneB < boneTotal;
+                cutAlready[i] = usable[i] && system->isSpringBroken(i);
+            }
+            for (const auto& request : requests) {
+                const auto owner = instance.reference.get();
+                if (!owner || owner->GetFormID() != request.reference) {
+                    continue;
+                }
+                for (std::uint32_t i = 0; i < count; ++i) {
+                    hdt::BodyState a, b;
+                    if (!usable[i] || cutAlready[i] || !system->getBodyState(springs[i].boneA, a) ||
+                        !system->getBodyState(springs[i].boneB, b)) {
+                        continue;
+                    }
+                    const btVector3 pa(a.position.x, a.position.y, a.position.z), pb(b.position.x, b.position.y, b.position.z);
+                    if (SegmentHitsTriangle(pa, pb, request.beforeA, request.beforeB, request.currentA, 0.1f) ||
+                        SegmentHitsTriangle(pa, pb, request.beforeB, request.currentB, request.currentA, 0.1f)) {
+                        system->breakSpring(i);
+                        cutAlready[i] = 1;
+                    }
+                }
+            }
+            instance.springStrain.resize(count, 0.f);
+            const bool settled = instance.calmSeconds >= kBannerCalmSeconds;
+            instance.pullSeconds =
+                ActorTouchesBanner(instance) ? kBannerPullSeconds : std::max(0.f, instance.pullSeconds - dt);
+            bool stretched = false;
+            std::array<int, 3> torn{-1, -1, -1};
+            std::array<float, 3> tornStrain{0, 0, 0};
+            for (std::uint32_t i = 0; i < count; ++i) {
+                hdt::SpringInfo spring;
+                hdt::BodyState a, b;
+                if (system->isSpringBroken(i) || !system->getSpring(i, spring) || spring.maxDistance <= 0.f ||
+                    !system->getBodyState(spring.boneA, a) || !system->getBodyState(spring.boneB, b)) {
+                    instance.springStrain[i] = 0;
+                    continue;
+                }
+                const btVector3 delta(a.position.x - b.position.x, a.position.y - b.position.y,
+                                      a.position.z - b.position.z);
+                if (delta.length() > spring.maxDistance * BP::Settings::fTearStretch) {
+                    stretched = true;
+                    if (!settled || instance.pullSeconds <= 0.f) {
+                        instance.springStrain[i] = 0;
+                        continue;
+                    }
+                    instance.springStrain[i] += dt;
+                    const float strain = instance.springStrain[i];
+                    if (strain >= BP::Settings::fTearSeconds) {
+                        std::size_t slot = 0;
+                        for (std::size_t s = 1; s < torn.size(); ++s) {
+                            if (tornStrain[s] < tornStrain[slot]) {
+                                slot = s;
+                            }
+                        }
+                        if (strain > tornStrain[slot]) {
+                            torn[slot] = static_cast<int>(i);
+                            tornStrain[slot] = strain;
+                        }
+                    }
+                } else {
+                    instance.springStrain[i] = 0;
+                }
+            }
+            if (!settled) {
+                instance.calmSeconds = stretched ? 0.f : instance.calmSeconds + dt;
+            }
+            for (const int index : torn) {
+                if (index < 0) {
+                    continue;
+                }
+                hdt::SpringInfo spring;
+                system->breakSpring(static_cast<std::uint32_t>(index));
+                instance.springStrain[index] = 0;
+                if (!system->getSpring(static_cast<std::uint32_t>(index), spring)) {
+                    continue;
+                }
+                for (auto& [id, state] : instance.arrows) {
+                    if (!state.pinned) {
+                        continue;
+                    }
+                    for (const auto pierced : state.piercedBones) {
+                        if (pierced < instance.bones.size() && instance.bones[pierced] &&
+                            (instance.bones[pierced].id() == spring.boneA ||
+                             instance.bones[pierced].id() == spring.boneB)) {
+                            state.pinned = false;
+                            state.ageAfterHit = 7.0f;
+                            break;
+                        }
+                    }
+                }
+            }
+            ReleaseBannerPieces(instance);
+            SettleBannerPieces(instance, dt);
+        }
+    }
+
+    void BannerRuntime::ReleaseBannerPieces(BannerInstance& instance) {
+        auto* system = instance.system;
+        std::vector<std::size_t> slots(system->boneCount(), kBannerBones);
+        for (std::size_t i = 0; i < instance.bones.size(); ++i) {
+            if (instance.bones[i] && instance.bones[i].id() < slots.size()) {
+                slots[instance.bones[i].id()] = i;
+            }
+        }
+        const auto count = system->springCount();
+        std::vector<BannerLink> links(count);
+        bool torn = false;
+        for (std::uint32_t i = 0; i < count; ++i) {
+            hdt::SpringInfo spring;
+            if (system->getSpring(i, spring) && spring.boneA < slots.size() && spring.boneB < slots.size()) {
+                links[i] = {slots[spring.boneA], slots[spring.boneB], system->isSpringBroken(i)};
+                torn = torn || links[i].broken;
+            }
+        }
+        if (!torn) {
+            return;
+        }
+        auto& pose = instance.pose;
+        const unsigned gridStep = BannerGridStep(instance.bones);
+        const auto pieces = FindBannerPieces(links, gridStep);
+        if (pieces != pose.piece) {
+            std::array<bool, kBannerBones> changed{};
+            for (std::size_t i = 0; i < kBannerBones; ++i) {
+                if (pieces[i] != pose.piece[i]) {
+                    changed[pieces[i]] = changed[pose.piece[i]] = true;
+                }
+            }
+            for (std::size_t i = 0; i < kBannerBones; ++i) {
+                if (changed[i]) {
+                    ParkBannerPiece(instance, i, false);
+                    instance.rest[i] = {};
+                    instance.age[i] = instance.pushed[i] = instance.sunk[i] = 0;
+                    instance.gone[i] = false;
+                }
+            }
+            pose.piece = pieces;
+            instance.loose.fill(false);
+            for (std::size_t i = 0; i < kBannerBones; ++i) {
+                if (instance.bones[i]) {
+                    instance.loose[pieces[i]] = true;
+                }
+            }
+            for (std::size_t i = 0; i < kBannerBones; ++i) {
+                if (instance.bones[i] && instance.bones[i].isFixed() && !system->isBonePinned(instance.bones[i].id())) {
+                    instance.loose[pieces[i]] = false;
+                }
+            }
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto& link = links[i];
+            if (!link.broken && link.a < kBannerBones && link.b < kBannerBones &&
+                pose.piece[link.a] != pose.piece[link.b]) {
+                system->breakSpring(i);
+            } else if (!link.broken && BannerLinkIsBend(link, gridStep) && instance.loose[pose.piece[link.a]]) {
+                system->breakSpring(i);
+            }
+        }
+        for (auto& [id, state] : instance.arrows) {
+            const auto& bones = state.piercedBones;
+            if (state.pinned && std::ranges::all_of(bones, [](auto bone) { return bone < kBannerBones; }) &&
+                !pose.whole(bones[0], bones[1], bones[2])) {
+                state.pinned = false;
+                state.ageAfterHit = 7.0f;
+            }
+        }
+    }
+
+    void BannerRuntime::ParkBannerPiece(BannerInstance& instance, std::size_t piece, bool park) {
+        if (instance.parked[piece] == park) {
+            return;
+        }
+        instance.parked[piece] = park;
+        instance.rest[piece] = {};
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            const auto& bone = instance.bones[i];
+            if (!bone || instance.pose.piece[i] != piece) {
+                continue;
+            }
+            if (!park) {
+                instance.system->unpinBone(bone.id());
+                instance.anchors[i].reset();
+            } else if (auto* node = bone.node()) {
+                // Its own node would snap back to the banner whenever the game updates the model.
+                auto anchor = hdt::make_nismart(RE::NiNode::Create());
+                anchor->world = node->world;
+                instance.system->pinBoneToNode(bone.id(), anchor.get());
+                instance.anchors[i] = std::move(anchor);
+            }
+        }
+    }
+
+    void BannerRuntime::SinkBannerPiece(BannerInstance& instance, std::size_t piece, float dt) {
+        constexpr float kSpeed = 20.0f, kMargin = 40.0f, kOutOfSight = 2000.0f;
+        float low = std::numeric_limits<float>::max(), high = std::numeric_limits<float>::lowest();
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            if (instance.anchors[i] && instance.pose.piece[i] == piece) {
+                low = std::min(low, instance.anchors[i]->world.translate.z);
+                high = std::max(high, instance.anchors[i]->world.translate.z);
+            }
+        }
+        float drop = kSpeed * dt;
+        instance.sunk[piece] += drop;
+        if (instance.sunk[piece] > high - low + kMargin) {
+            // Also clear of any room below.
+            instance.gone[piece] = true;
+            drop = kOutOfSight;
+        }
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            if (instance.anchors[i] && instance.pose.piece[i] == piece) {
+                instance.anchors[i]->world.translate.z -= drop;
+            }
+        }
+    }
+
+    void BannerRuntime::SettleBannerPieces(BannerInstance& instance, float dt) {
+        const auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!player || std::ranges::none_of(instance.loose, std::identity{})) {
+            return;
+        }
+        // hdtSMP64 does not write pinned bones back to the drawn nodes.
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            if (instance.anchors[i] && instance.bones[i] && instance.bones[i].node()) {
+                instance.bones[i].node()->world = instance.anchors[i]->world;
+            }
+        }
+        // hdtSMP64 gives cloth no floor beyond 2000 units from the player.
+        constexpr float kParkDistance = 1800.0f, kWakeDistance = 1600.0f, kReach = 60.0f;
+        const auto& pieces = instance.pose.piece;
+        const unsigned gridStep = BannerGridStep(instance.bones);
+        std::array<hdt::BodyState, kBannerBones> bodies{};
+        std::array<btVector3, kBannerBones> position{};
+        std::array<bool, kBannerBones> valid{};
+        for (std::size_t i = 0; i < kBannerBones; ++i) {
+            valid[i] = instance.bones[i] && instance.loose[pieces[i]] &&
+                       instance.system->getBodyState(instance.bones[i].id(), bodies[i]);
+            position[i] = btVector3(bodies[i].position.x, bodies[i].position.y, bodies[i].position.z);
+        }
+        std::vector<btVector3> hands;
+        if (auto* skeleton = player->Get3D(false)) {
+            for (const char* name : {"NPC L Hand [LHnd]", "NPC R Hand [RHnd]"}) {
+                if (const auto* hand = skeleton->GetObjectByName(name)) {
+                    hands.push_back(convertNi(hand->world.translate));
+                }
+            }
+        }
+        if (const auto* nodes = REL::Module::IsVR() ? player->GetVRNodeData() : nullptr) {
+            for (const auto& hand : {nodes->LeftMeleeWeaponOffsetNode, nodes->RightMeleeWeaponOffsetNode}) {
+                if (hand) {
+                    hands.push_back(convertNi(hand->world.translate));
+                }
+            }
+        }
+        const auto playerPosition = convertNi(player->GetPosition());
+        for (std::size_t piece = 0; piece < kBannerBones; ++piece) {
+            if (!instance.loose[piece] || instance.gone[piece]) {
+                continue;
+            }
+            btVector3 center(0, 0, 0), low(1e9f, 1e9f, 1e9f), high(-1e9f, -1e9f, -1e9f);
+            float count = 0, farthest = 0;
+            bool reached = false;
+            for (std::size_t i = 0; i < kBannerBones; ++i) {
+                if (!valid[i] || pieces[i] != piece) {
+                    continue;
+                }
+                center += position[i];
+                low.setMin(position[i]);
+                high.setMax(position[i]);
+                ++count;
+                farthest = std::max(farthest, (position[i] - playerPosition).length());
+                reached = reached || std::ranges::any_of(hands, [&](const btVector3& hand) {
+                              return (hand - position[i]).length2() < kReach * kReach;
+                          });
+            }
+            if (count == 0) {
+                continue;
+            }
+            const bool pinned = std::ranges::any_of(instance.arrows, [&](const auto& arrow) {
+                return arrow.second.pinned && std::ranges::any_of(arrow.second.piercedBones, [&](auto bone) {
+                           return bone < kBannerBones && pieces[bone] == piece;
+                       });
+            });
+            auto& rest = instance.rest[piece];
+            const bool sinking = instance.sunk[piece] > 0;
+            if ((reached || pinned) && !sinking) {
+                instance.age[piece] = 0;
+            } else if (!instance.parked[piece] || rest.calm > 0) {
+                instance.age[piece] += dt;
+            }
+            if (BP::Settings::fFallenPieceSeconds > 0 && instance.age[piece] >= BP::Settings::fFallenPieceSeconds) {
+                ParkBannerPiece(instance, piece, true);
+                rest.calm = 1.0f;
+                SinkBannerPiece(instance, piece, dt);
+                continue;
+            }
+            if (instance.parked[piece]) {
+                if (reached || (rest.calm == 0 && farthest < kWakeDistance)) {
+                    ParkBannerPiece(instance, piece, false);
+                }
+                continue;
+            }
+            if (reached || pinned) {
+                rest = {};
+            }
+            const bool upright = BannerPieceUpright(high - low);
+            const bool settled = rest.update(center / count, dt, upright) && !reached && !pinned;
+            if (settled || farthest > kParkDistance) {
+                ParkBannerPiece(instance, piece, true);
+                rest.calm = settled ? 1.0f : 0.0f;
+                continue;
+            }
+            // Cloth balanced on its edge needs a push to fall over. Cloth draped over something must not be pushed for ever.
+            const bool balanced = upright && rest.calm > 0.15f && instance.pushed[piece] < 2.0f && !reached && !pinned;
+            instance.pushed[piece] += balanced ? dt : 0.0f;
+            btVector3 push(0, 0, 0);
+            for (std::size_t i = 0; i < kBannerClothBones; ++i) {
+                btMatrix3x3 frame;
+                if (!valid[i] || pieces[i] != piece || !BannerClothFrame(position, valid, pieces, i, gridStep, frame)) {
+                    continue;
+                }
+                auto& body = bodies[i];
+                const btQuaternion current(body.rotation.x, body.rotation.y, body.rotation.z, body.rotation.w);
+                btQuaternion cloth;
+                frame.getRotation(cloth);
+                if (balanced) {
+                    if (push.fuzzyZero()) {
+                        push = frame.getColumn(2);
+                        push.setZ(0);
+                    }
+                    constexpr float kTopple = 150.0f;
+                    const auto kick = push * (kTopple * dt * (position[i].z() - low.z()) / (high.z() - low.z()));
+                    body.linearVelocity.x += kick.x();
+                    body.linearVelocity.y += kick.y();
+                }
+                if (!instance.turns[i]) {
+                    instance.turns[i] = true;
+                    instance.turn[i] = cloth.inverse() * current;
+                    continue;
+                }
+                const auto turned = current.slerp(cloth * instance.turn[i], 1.0f - std::exp(-12.0f * dt)).normalized();
+                body.rotation = {turned.x(), turned.y(), turned.z(), turned.w()};
+                instance.system->setBodyState(instance.bones[i].id(), body);
+            }
+        }
     }
 
     void BannerRuntime::ApplyBannerArrowPins() {
@@ -993,6 +1451,9 @@ namespace hdt {
                     bool hit = false, ropeHit = false;
                     for (unsigned face = 0; face < 112 / (gridStep * gridStep); ++face) {
                         const auto ids = BannerGridFace(face, gridStep);
+                        if (!instance.pose.whole(ids[0], ids[1], ids[2])) {
+                            continue;
+                        }
                         float at;
                         btVector3 weights;
                         if (!BannerArrowClothHit(effect.from, delta,
@@ -1013,7 +1474,7 @@ namespace hdt {
                         hit = true;
                     }
                     for (unsigned i = 75; i < 87; ++i) {
-                        if (bones[i] && bones[i + 1]) {
+                        if (bones[i] && bones[i + 1] && instance.pose.piece[i] == instance.pose.piece[i + 1]) {
                             float at, along;
                             if (!BannerRopeHit(effect.from, delta, positions[i], positions[i + 1],
                                                effect.radius + 1.45f * instance.root->world.scale, at, along) ||

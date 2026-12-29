@@ -2,6 +2,7 @@
 #define BANNER_RUNTIME_H
 #include "FSMPBridge.h"
 #include "BannerCollision.h"
+#include "BannerTear.h"
 #include "BannerWall.h"
 #include "PhysicsBone.h"
 #include <d3d11.h>
@@ -21,6 +22,9 @@ namespace hdt {
         void SaveBannerPose(hdt::IPluginSystem*);
         void PreStep();
         void ApplyBannerArrowPins();
+        void ApplyBannerTearing();
+        void QueueBannerTear(RE::FormID reference, const btVector3& beforeA, const btVector3& beforeB,
+                             const btVector3& currentA, const btVector3& currentB, unsigned hits);
         void QueueBannerPush(hdt::IPluginSystem*, const btVector3& center, const btVector3& direction, float radius,
                              float falloffPower, float impulse);
         void KeepBannersOffWalls();
@@ -32,6 +36,14 @@ namespace hdt {
                                               RE::BSTEventSource<RE::TESSpellCastEvent>*) override;
 
     private:
+        struct BannerTearRequest {
+            RE::FormID reference = 0;
+            btVector3 beforeA{0, 0, 0}, beforeB{0, 0, 0}, currentA{0, 0, 0}, currentB{0, 0, 0};
+            unsigned hits = 0;
+        };
+        std::vector<BannerTearRequest> m_tearRequests;
+        std::mutex m_tearLock;
+
         struct BannerArrowState {
             RE::NiPoint3 position;
             bool hit = false;
@@ -102,6 +114,11 @@ namespace hdt {
             std::array<bool, 88> fixed{};
             // False until the first simulated pose has been read.
             bool captured = false;
+            BannerPieces piece{};
+
+            bool whole(std::size_t a, std::size_t b, std::size_t c) const {
+                return piece[a] == piece[b] && piece[a] == piece[c];
+            }
         };
         void SyncBannerArrows(std::unordered_map<RE::FormID, BannerArrowState>& arrows,
                               const std::array<BP::Bone, 88>& bones, const BannerPose& pose,
@@ -142,9 +159,27 @@ namespace hdt {
             bool tuned = false;
             bool damageApplied = false;
             std::string damageMask;
+            std::vector<float> springStrain;
+            float calmSeconds = 0, pullSeconds = 0;
+            // Per piece, named as in pose.piece.
+            std::array<bool, 88> loose{}, parked{};
+            std::array<BannerRest, 88> rest{};
+            // Per piece: how long it has been loose, how long it was pushed over, how far it has sunk, whether it is gone.
+            std::array<float, 88> age{}, pushed{}, sunk{};
+            std::array<bool, 88> gone{};
+            // Per bone: what holds it while its piece is parked.
+            std::array<RE::NiPointer<RE::NiNode>, 88> anchors;
+            // Per bone: its turn relative to the cloth around it when it came loose.
+            std::array<btQuaternion, 88> turn{};
+            std::array<bool, 88> turns{};
             BannerWallSurface wall;
         };
 
+        bool ActorTouchesBanner(const BannerInstance& instance) const;
+        void ReleaseBannerPieces(BannerInstance& instance);
+        void SettleBannerPieces(BannerInstance& instance, float dt);
+        void ParkBannerPiece(BannerInstance& instance, std::size_t piece, bool park);
+        void SinkBannerPiece(BannerInstance& instance, std::size_t piece, float dt);
         std::vector<BannerInstance> m_bannerInstances;
 
         struct BannerDamagePart {

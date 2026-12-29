@@ -347,7 +347,9 @@ namespace hdt {
             slotName.substr(slotName.size() - 4) != ".dds") {
             return false;
         }
-        const auto mask = edgeGlow    ? std::vector<uint8_t>(1024 * 1024, 255)
+        // With tearing on, damage only dirties the cloth: the physics would still hold up cloth beyond a painted hole.
+        const auto mask = edgeGlow || BP::Settings::bEnableTearing
+                              ? std::vector<uint8_t>(1024 * 1024 * (alphaRamp ? 4u : 1u), 255)
                           : alphaRamp ? LoadBannerTransitionMask(layout, stage)
                                       : LoadBannerMask(layout, stage);
         if (mask.size() != 1024 * 1024 * (alphaRamp ? 4u : 1u)) {

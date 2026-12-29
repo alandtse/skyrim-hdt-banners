@@ -32,7 +32,17 @@ namespace BP::Settings {
     inline int iMaxPhysicsBanners = 64;
     inline float fBannerWeightMult = 1.f;
     inline bool bDebug = false;
+    inline bool bEnableTearing = false;
+    inline float fTearStretch = 1.6f;
+    inline float fTearSeconds = 0.15f;
+    inline int iTearHits = 3;
+    inline int iTearSmoothing = 2;
+    inline bool bTearSplitWeights = true;
+    inline float fTearFray = 2.6f;
+    inline float fFallenPieceSeconds = 30.f;
     inline bool bClearWalls = true;
+    // Bounds the cost of redrawing a heavily torn banner.
+    inline constexpr std::uint32_t kTearFrayMaxTriangles = 8192;
 
     struct Values {
         bool degradation = true;
@@ -44,6 +54,14 @@ namespace BP::Settings {
         int maxPhysicsBanners = 64;
         float bannerWeightMult = 1.f;
         bool debug = false;
+        bool tearing = false;
+        float tearStretch = 1.6f;
+        float tearSeconds = 0.15f;
+        int tearHits = 3;
+        int tearSmoothing = 2;
+        bool tearSplitWeights = true;
+        float tearFray = 2.6f;
+        float fallenPieceSeconds = 30.f;
         bool clearWalls = true;
     };
 
@@ -152,9 +170,43 @@ namespace BP::Settings {
                 if (setting == "0" || setting == "1") {
                     settings.debug = setting == "1";
                 }
+            } else if (equal(key, "bEnableTearing")) {
+                if (setting == "0" || setting == "1") {
+                    settings.tearing = setting == "1";
+                }
             } else if (equal(key, "bClearWalls")) {
                 if (setting == "0" || setting == "1") {
                     settings.clearWalls = setting == "1";
+                }
+            } else if (equal(key, "bTearSplitWeights")) {
+                if (setting == "0" || setting == "1") {
+                    settings.tearSplitWeights = setting == "1";
+                }
+            } else if (equal(key, "iTearSmoothing")) {
+                const auto count = std::atoi(std::string(setting).c_str());
+                if (count >= 0 && count <= 16) {
+                    settings.tearSmoothing = count;
+                }
+            } else if (equal(key, "iTearHits")) {
+                const auto count = std::atoi(std::string(setting).c_str());
+                if (count >= 1 && count <= 50) {
+                    settings.tearHits = count;
+                }
+            } else if (equal(key, "fTearStretch") || equal(key, "fTearSeconds") || equal(key, "fTearFray") ||
+                       equal(key, "fFallenPieceSeconds")) {
+                float number = 0;
+                auto result = std::from_chars(setting.data(), setting.data() + setting.size(), number);
+                if (result.ec == std::errc{} && result.ptr == setting.data() + setting.size() &&
+                    std::isfinite(number)) {
+                    if (equal(key, "fTearStretch") && number >= 1.1f && number <= 10.f) {
+                        settings.tearStretch = number;
+                    } else if (equal(key, "fTearSeconds") && number >= 0.f && number <= 10.f) {
+                        settings.tearSeconds = number;
+                    } else if (equal(key, "fTearFray") && number >= 0.f && number <= 10.f) {
+                        settings.tearFray = number;
+                    } else if (equal(key, "fFallenPieceSeconds") && number >= 0.f && number <= 3600.f) {
+                        settings.fallenPieceSeconds = number;
+                    }
                 }
             } else if (equal(key, "fBannerWeightMult")) {
                 float multiplier = 1;
@@ -284,6 +336,10 @@ namespace hdt {
 
     inline bool BannerDamageTrianglePointPresent(const std::array<uint8_t, 3>& indices,
                                                  const std::array<float, 3>& weights, std::string_view mask = {}) {
+        // Real tears replace the ready-made holes.
+        if (BP::Settings::bEnableTearing) {
+            return true;
+        }
         float u = 0, v = 0;
         for (size_t i = 0; i < 3; ++i) {
             u += (indices[i] % 5) * weights[i] / 4.0f;

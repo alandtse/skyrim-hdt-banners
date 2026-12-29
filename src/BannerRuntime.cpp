@@ -202,6 +202,9 @@ namespace hdt {
         m_loading = BP::loading();
         if (m_loading) {
             m_wallChecks.clear();
+            for (auto& instance : m_bannerInstances) {
+                instance.calmSeconds = 0;
+            }
         }
         m_stepIdle = gamePaused;
         BP::BeginBannerWorldQueries();
@@ -224,9 +227,15 @@ namespace hdt {
         DetectBannerActorHits();
         for (const auto& [system, field] : m_pendingFields) {
             system->applyForceField(field);
+            for (auto& instance : m_bannerInstances) {
+                if (instance.system == system) {
+                    instance.pullSeconds = kBannerPullSeconds;
+                }
+            }
         }
         m_pendingFields.clear();
         ApplyBannerArrowPins();
+        ApplyBannerTearing();
         KeepBannersOffWalls();
     }
 
@@ -280,7 +289,7 @@ namespace hdt {
                     std::array<float, 4> weights{};
                     bool whole = true;
                     for (std::size_t i = 0; i < ids.size(); ++i) {
-                        whole = whole && instance.bones[ids[i]];
+                        whole = whole && instance.bones[ids[i]] && instance.pose.piece[ids[i]] == instance.pose.piece[ids[0]];
                         at += positions[ids[i]] * .25f;
                         for (const auto other : ids) {
                             weights[i] += other == ids[i] ? .25f : 0.f;
@@ -296,9 +305,16 @@ namespace hdt {
                         continue;
                     }
                     float depth = kBannerWallMargin - offset.dot(out) - distance;
-                    // The top row can hang inside the wall, and pulling the cloth far out of it would overstretch it.
-                    const float room = maxSlope * wall.drop * static_cast<float>(row);
-                    depth = std::min(depth + wall.folds[node], room - (at - positions[left]).dot(out));
+                    if (instance.loose[instance.pose.piece[ids[0]]]) {
+                        // A piece that fell past the wall stays there.
+                        if (depth > kBannerWallMaxShift) {
+                            continue;
+                        }
+                    } else {
+                        // The top row can hang inside the wall, and pulling the cloth far out of it would tear it.
+                        const float room = maxSlope * wall.drop * static_cast<float>(row);
+                        depth = std::min(depth + wall.folds[node], room - (at - positions[left]).dot(out));
+                    }
                     if (depth <= 0) {
                         continue;
                     }
@@ -332,6 +348,15 @@ namespace hdt {
                 continue;
             }
             instance.tuned = true;
+            if (BP::Settings::bEnableTearing) {
+                hdt::MeshSeparationOptions separation;
+                separation.enabled = true;
+                separation.smoothing = static_cast<std::uint32_t>(BP::Settings::iTearSmoothing);
+                separation.splitWeights = BP::Settings::bTearSplitWeights;
+                separation.frayDepth = BP::Settings::fTearFray;
+                separation.frayMaxTriangles = BP::Settings::kTearFrayMaxTriangles;
+                instance.system->setMeshSeparation(separation);
+            }
             for (std::uint32_t i = 0; i < instance.system->boneCount(); ++i) {
                 const BP::Bone bone(instance.system, i);
                 if (bone.isFixed()) {

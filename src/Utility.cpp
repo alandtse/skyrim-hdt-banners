@@ -38,6 +38,14 @@ namespace BP::Settings {
         iMaxPhysicsBanners = 64;
         fBannerWeightMult = 1.f;
         bDebug = false;
+        bEnableTearing = false;
+        fTearStretch = 1.6f;
+        fTearSeconds = 0.15f;
+        iTearHits = 3;
+        iTearSmoothing = 2;
+        bTearSplitWeights = true;
+        fTearFray = 2.6f;
+        fFallenPieceSeconds = 30.f;
         bClearWalls = true;
         const auto data = DataFolder();
         if (data.empty()) {
@@ -58,6 +66,14 @@ namespace BP::Settings {
             iMaxPhysicsBanners = settings.maxPhysicsBanners;
             fBannerWeightMult = settings.bannerWeightMult;
             bDebug = settings.debug;
+            bEnableTearing = settings.tearing;
+            fTearStretch = settings.tearStretch;
+            fTearSeconds = settings.tearSeconds;
+            iTearHits = settings.tearHits;
+            iTearSmoothing = settings.tearSmoothing;
+            bTearSplitWeights = settings.tearSplitWeights;
+            fTearFray = settings.tearFray;
+            fFallenPieceSeconds = settings.fallenPieceSeconds;
             bClearWalls = settings.clearWalls;
         }
     }
