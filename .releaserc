@@ -1,0 +1,36 @@
+{
+  "branches": ["fork-release"],
+  "plugins": [
+    ["@semantic-release/commit-analyzer", { "preset": "conventionalcommits" }],
+    [
+      "@google/semantic-release-replace-plugin",
+      {
+        "replacements": [
+          {
+            "files": ["CMakeLists.txt"],
+            "from": "project\\(BannerPhysics VERSION [0-9.]+",
+            "to": "project(BannerPhysics VERSION ${nextRelease.version}",
+            "results": [
+              {
+                "file": "CMakeLists.txt",
+                "hasChanged": true,
+                "numMatches": 1,
+                "numReplacements": 1
+              }
+            ],
+            "countMatches": true
+          }
+        ]
+      }
+    ],
+    ["@semantic-release/release-notes-generator", { "preset": "conventionalcommits" }],
+    ["@semantic-release/github", { "draftRelease": true, "successComment": false, "failComment": false, "releasedLabels": false }],
+    [
+      "@semantic-release/git",
+      {
+        "assets": ["CMakeLists.txt"],
+        "message": "chore(release): ${nextRelease.version} [skip ci]\n\n${nextRelease.notes}"
+      }
+    ]
+  ]
+}
