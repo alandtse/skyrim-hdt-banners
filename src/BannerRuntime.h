@@ -32,6 +32,8 @@ namespace hdt {
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*,
                                               RE::BSTEventSource<RE::TESCellAttachDetachEvent>*) override;
         void QueueBannerDamageReset();
+        // Recreates every banner on the next frame, as if the player had left and come back. Main thread only.
+        void QueueBannerRebuild();
         RE::BSEventNotifyControl ProcessEvent(const RE::TESSpellCastEvent*,
                                               RE::BSTEventSource<RE::TESSpellCastEvent>*) override;
 
@@ -128,6 +130,7 @@ namespace hdt {
         hdt::IPluginSystem* m_bannerSystem = nullptr;
         std::vector<std::pair<hdt::IPluginSystem*, hdt::ForceField>> m_pendingFields;
         float m_bannerScanTimer = 0.0f;
+        bool m_rebuildRequested = false;
         struct WallCheck {
             std::chrono::steady_clock::time_point seen = std::chrono::steady_clock::now();
             std::optional<BannerWallSurface> wall;

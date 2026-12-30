@@ -1,5 +1,6 @@
 #include "BannerRuntime.h"
 #include "FSMPBridge.h"
+#include "SettingsMenu.h"
 #include "Utility.h"
 #include "BannerDegradation.h"
 
@@ -30,6 +31,7 @@ namespace {
                 }
                 break;
             case SKSE::MessagingInterface::kDataLoaded:
+                BP::RegisterSettingsMenu();
                 if (!hdt::BannerAlphaShaderBytecode()) {
                     logger::error("Banner alpha shader compilation failed");
                 }

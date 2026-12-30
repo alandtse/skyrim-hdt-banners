@@ -56,6 +56,7 @@ set(SOURCES
     src/BannerForces.cpp
     src/BannerDegradation.cpp
     src/BannerWall.cpp
+    src/SettingsMenu.cpp
 )
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
@@ -67,6 +68,7 @@ target_include_directories(${PROJECT_NAME}
     PRIVATE
         src
         extern/hdtsmp-api
+        extern/skse-menu-framework
         "${COMMONLIBSSE_NG_ROOT}/include"
         "${COMMONLIBSSE_NG_ROOT}/extern/openvr/headers"
         "${BULLET_INCLUDE_DIRS}"

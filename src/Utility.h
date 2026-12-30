@@ -65,28 +65,30 @@ namespace BP::Settings {
         bool clearWalls = true;
     };
 
+    inline std::string_view trim(std::string_view value) {
+        const auto first = value.find_first_not_of(" \t\r\n");
+        if (first == value.npos) {
+            return std::string_view{};
+        }
+        return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
+    }
+
+    inline bool equal(std::string_view a, std::string_view b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     inline Values Read(std::istream& input) {
         Values settings;
         bool inGeneral = false, inMagic = false, magicOverride = false;
         std::string line;
-        auto trim = [](std::string_view value) {
-            const auto first = value.find_first_not_of(" \t\r\n");
-            if (first == value.npos) {
-                return std::string_view{};
-            }
-            return value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
-        };
-        auto equal = [](std::string_view a, std::string_view b) {
-            if (a.size() != b.size()) {
-                return false;
-            }
-            for (size_t i = 0; i < a.size(); ++i) {
-                if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
-                    return false;
-                }
-            }
-            return true;
-        };
         while (std::getline(input, line)) {
             std::string_view value = line;
             if (value.starts_with("\xEF\xBB\xBF")) {
@@ -221,6 +223,12 @@ namespace BP::Settings {
     }
 
     void Load();
+    Values Current();
+    void Apply(const Values& values);
+    // Returns the INI text with one setting changed or added; everything else stays as it was.
+    std::string WithSetting(const std::string& text, std::string_view section, std::string_view key,
+                            std::string_view value);
+    std::filesystem::path File();
 }
 
 namespace BP {

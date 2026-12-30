@@ -198,6 +198,7 @@ namespace hdt {
         }
         const auto cacheKey =
             texture + "|layout" + std::to_string(layout) + "|stage" + std::to_string(desiredStage) +
+            (BP::Settings::bEnableTearing ? "|tearing" : "") +
             (animate ? "|ramp-ref" + std::to_string(reference) + "|ref" +
                            std::to_string(state.reference.get() ? state.reference.get()->GetFormID() : 0)
                      : "|instant");

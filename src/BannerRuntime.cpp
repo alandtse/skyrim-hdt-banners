@@ -658,7 +658,19 @@ namespace hdt {
         m_bannerSystem = system;
     }
 
+    void BannerRuntime::QueueBannerRebuild() {
+        m_rebuildRequested = true;
+    }
+
     void BannerRuntime::SyncAllBanners() {
+        if (std::exchange(m_rebuildRequested, false)) {
+            for (auto& instance : m_bannerInstances) {
+                DestroyBannerSystem(instance.system);
+            }
+            m_bannerInstances.clear();
+            m_wallChecks.clear();
+            m_bannerScanTimer = 0;
+        }
         for (auto it = m_bannerInstances.begin(); it != m_bannerInstances.end();) {
             m_bannerReference = it->reference;
             m_bannerRoot = it->root;
