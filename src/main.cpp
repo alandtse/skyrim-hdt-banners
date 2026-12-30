@@ -5,7 +5,7 @@
 #include "BannerDegradation.h"
 
 SKSEPluginInfo(
-    .Version = {1, 3, 0, 0},
+    .Version = {BANNER_VERSION_MAJOR, BANNER_VERSION_MINOR, BANNER_VERSION_PATCH, 0},
     .Name = "BannerPhysics",
     .Author = "Banner Physics",
     .StructCompatibility = SKSE::StructCompatibility::Independent,
