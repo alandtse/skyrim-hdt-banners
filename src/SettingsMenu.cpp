@@ -11,6 +11,7 @@
 #pragma warning(push, 0)
 #pragma warning(disable : 4996)
 #include "SKSEMenuFramework.h"
+#include <EmbedLicenses/MenuPage.h>
 #pragma warning(pop)
 #pragma pop_macro("GetModuleHandle")
 
@@ -204,5 +205,9 @@ namespace BP {
         shown = Settings::Current();
         SKSEMenuFramework::SetSection("Banner Physics");
         SKSEMenuFramework::AddSectionItem("Settings", Render);
+        EmbedLicenses::AddMenuPage({"Banner Physics was made by jpsteel. This is a modified version, licensed under the "
+                                        "GPL-3.0 and without any warranty.",
+                                        "Original: https://github.com/jpsteel/skyrim-hdt-banners",
+                                        "This version: https://github.com/alandtse/skyrim-hdt-banners"});
     }
 }

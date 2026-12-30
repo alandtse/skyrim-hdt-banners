@@ -1,0 +1,2 @@
+These headers are part of hdtSMP64 (https://github.com/DaymareOn/hdtSMP64), licensed under the GNU General Public License,
+version 3. The license text is the same as this project's own LICENSE file.

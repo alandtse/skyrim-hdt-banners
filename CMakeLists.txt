@@ -59,7 +59,12 @@ set(SOURCES
     src/SettingsMenu.cpp
 )
 
+include(FetchContent)
+FetchContent_Declare(EmbedLicenses GIT_REPOSITORY https://github.com/alandtse/embed-licenses.git GIT_TAG v0.1.0)
+FetchContent_MakeAvailable(EmbedLicenses)
+
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
+target_embed_licenses(${PROJECT_NAME} BUNDLED extern/* "${COMMONLIBSSE_NG_ROOT}" "${COMMONLIBSSE_NG_ROOT}/extern/*")
 
 target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_23)
 target_precompile_headers(${PROJECT_NAME} PRIVATE src/PCH.h)
