@@ -1,6 +1,7 @@
 #ifndef UTILITY_H
 #define UTILITY_H
 
+#include <filesystem>
 #include <istream>
 #include <string>
 #include <string_view>
@@ -15,6 +16,11 @@
 #include <vector>
 
 bool SetupLog();
+
+namespace BP {
+    // Empty when the game's folder can't be found.
+    std::filesystem::path DataFolder();
+}
 
 namespace BP::Settings {
     inline bool bEnableDegradation = true;

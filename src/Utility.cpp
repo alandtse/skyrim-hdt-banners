@@ -1,5 +1,4 @@
 #include "Utility.h"
-#include <filesystem>
 #include <mutex>
 #include <spdlog/sinks/basic_file_sink.h>
 
@@ -17,10 +16,19 @@ bool SetupLog() {
     return true;
 }
 
-namespace BP::Settings {
-    void Load() {
+namespace BP {
+    std::filesystem::path DataFolder() {
         std::array<wchar_t, 32768> executable{};
         const auto size = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+        if (!size || size >= executable.size()) {
+            return {};
+        }
+        return std::filesystem::path(executable.data()).parent_path() / L"Data";
+    }
+}
+
+namespace BP::Settings {
+    void Load() {
         bEnableDegradation = true;
         bEnableMagicDegradation = true;
         bEnableEnchantedBurnEffect = true;
@@ -29,12 +37,12 @@ namespace BP::Settings {
         bEnableInterior = true;
         iMaxPhysicsBanners = 64;
         fBannerWeightMult = 1.f;
-        if (!size || size >= executable.size()) {
+        const auto data = DataFolder();
+        if (data.empty()) {
             logger::warn("Could not locate BannerPhysics.ini; using defaults");
             return;
         }
-        const auto path =
-            std::filesystem::path(executable.data()).parent_path() / L"Data/SKSE/Plugins/BannerPhysics.ini";
+        const auto path = data / L"SKSE/Plugins/BannerPhysics.ini";
         std::ifstream input(path);
         const bool loaded = input.is_open();
         if (loaded) {

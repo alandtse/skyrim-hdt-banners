@@ -50,6 +50,7 @@ set(SOURCES
     src/main.cpp
     src/Utility.cpp
     src/FSMPBridge.cpp
+    src/BannerConfig.cpp
     src/BannerRuntime.cpp
     src/BannerCollision.cpp
     src/BannerForces.cpp

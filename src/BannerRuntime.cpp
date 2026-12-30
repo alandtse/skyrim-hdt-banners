@@ -1,4 +1,5 @@
 #include "BannerRuntime.h"
+#include "BannerConfig.h"
 #include "PhysicsBone.h"
 #include "FSMPBridge.h"
 
@@ -455,7 +456,9 @@ namespace hdt {
                     (root->world.rotate.Transpose() * (center - root->world.translate)) / root->world.scale;
             }
         }
+        const auto physicsFile = BP::BannerPhysicsFile(root);
         hdt::SystemOptions options;
+        options.physicsFile = physicsFile.c_str();
         options.gripFlags = hdt::kGripBones;
         auto* system = BP::api()->createSystem(root, options);
         if (!system) {
