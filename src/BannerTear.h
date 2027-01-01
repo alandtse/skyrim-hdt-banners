@@ -1,6 +1,6 @@
 #ifndef BANNER_TEAR_H
 #define BANNER_TEAR_H
-#include <LinearMath/btMatrix3x3.h>
+#include "BannerMath.h"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -68,9 +68,9 @@ namespace hdt {
     }
 
     // The cloth's axes at a bone, from its neighbours in the same piece. False where the cloth is too thin or folded.
-    inline bool BannerClothFrame(const std::array<btVector3, kBannerBones>& position,
+    inline bool BannerClothFrame(const std::array<RE::NiPoint3, kBannerBones>& position,
                                  const std::array<bool, kBannerBones>& valid, const BannerPieces& piece,
-                                 std::size_t bone, unsigned gridStep, btMatrix3x3& out) {
+                                 std::size_t bone, unsigned gridStep, RE::NiMatrix3& out) {
         if (bone >= kBannerClothBones || !gridStep) {
             return false;
         }
@@ -78,41 +78,40 @@ namespace hdt {
             return exists && valid[other] && piece[other] == piece[bone] ? position[other] : position[bone];
         };
         const std::size_t column = bone % kBannerColumns, rowStep = gridStep * kBannerColumns;
-        btVector3 across = neighbour(column + gridStep < kBannerColumns, bone + gridStep) -
+        RE::NiPoint3 across = neighbour(column + gridStep < kBannerColumns, bone + gridStep) -
                            neighbour(column >= gridStep, bone - gridStep);
-        btVector3 down = neighbour(bone + rowStep < kBannerClothBones, bone + rowStep) -
+        RE::NiPoint3 down = neighbour(bone + rowStep < kBannerClothBones, bone + rowStep) -
                          neighbour(bone >= rowStep, bone - rowStep);
-        if (across.length2() < 0.01f || down.length2() < 0.01f) {
+        if (across.SqrLength() < 0.01f || down.SqrLength() < 0.01f) {
             return false;
         }
-        across.normalize();
-        down.normalize();
-        btVector3 normal = across.cross(down);
-        if (normal.length2() < 0.04f) {
+        across.Unitize();
+        down.Unitize();
+        RE::NiPoint3 normal = across.Cross(down);
+        if (normal.SqrLength() < 0.04f) {
             return false;
         }
-        normal.normalize();
-        down = normal.cross(across);
-        out.setValue(across.x(), down.x(), normal.x(), across.y(), down.y(), normal.y(), across.z(), down.z(),
-                     normal.z());
+        normal.Unitize();
+        down = normal.Cross(across);
+        out = RE::NiMatrix3(across, down, normal).Transpose();
         return true;
     }
 
     // Whether a piece still stands on its edge, given the size of the box around it.
-    inline bool BannerPieceUpright(const btVector3& size) {
-        return size.z() > 20.0f && size.z() > 0.35f * size.length();
+    inline bool BannerPieceUpright(const RE::NiPoint3& size) {
+        return size.z > 20.0f && size.z > 0.35f * size.Length();
     }
 
     // Tells when a loose piece has come to rest, however much its corners still twitch.
     struct BannerRest {
-        btVector3 center{0, 0, 0};
+        RE::NiPoint3 center{0, 0, 0};
         float calm = 0;
 
         // An upright piece gets longer to fall over; one that leans on something may never do so.
         static constexpr float kDrift = 3.0f, kSeconds = 1.0f, kUprightSeconds = 6.0f;
 
-        bool update(const btVector3& now, float elapsed, bool upright) {
-            if ((now - center).length2() > kDrift * kDrift) {
+        bool update(const RE::NiPoint3& now, float elapsed, bool upright) {
+            if ((now - center).SqrLength() > kDrift * kDrift) {
                 center = now;
                 calm = 0;
             } else {

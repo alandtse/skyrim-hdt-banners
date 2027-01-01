@@ -1,4 +1,4 @@
 {
   "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg-configuration.schema.json",
-  "overlay-ports": ["./cmake/ports", "./lib/commonlibsse-ng/cmake/ports"]
+  "overlay-ports": ["./lib/commonlibsse-ng/cmake/ports"]
 }

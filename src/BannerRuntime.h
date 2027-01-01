@@ -23,10 +23,10 @@ namespace hdt {
         void PreStep();
         void ApplyBannerArrowPins();
         void ApplyBannerTearing();
-        void QueueBannerTear(RE::FormID reference, const btVector3& beforeA, const btVector3& beforeB,
-                             const btVector3& currentA, const btVector3& currentB, unsigned hits);
-        void QueueBannerPush(hdt::IPluginSystem*, const btVector3& center, const btVector3& direction, float radius,
-                             float falloffPower, float impulse);
+        void QueueBannerTear(RE::FormID reference, const RE::NiPoint3& beforeA, const RE::NiPoint3& beforeB,
+                             const RE::NiPoint3& currentA, const RE::NiPoint3& currentB, unsigned hits);
+        void QueueBannerPush(hdt::IPluginSystem*, const RE::NiPoint3& center, const RE::NiPoint3& direction,
+                             float radius, float falloffPower, float impulse);
         void KeepBannersOffWalls();
         void ApplyBannerTuning();
         RE::BSEventNotifyControl ProcessEvent(const RE::TESCellAttachDetachEvent*,
@@ -40,7 +40,7 @@ namespace hdt {
     private:
         struct BannerTearRequest {
             RE::FormID reference = 0;
-            btVector3 beforeA{0, 0, 0}, beforeB{0, 0, 0}, currentA{0, 0, 0}, currentB{0, 0, 0};
+            RE::NiPoint3 beforeA{0, 0, 0}, beforeB{0, 0, 0}, currentA{0, 0, 0}, currentB{0, 0, 0};
             unsigned hits = 0;
         };
         std::vector<BannerTearRequest> m_tearRequests;
@@ -51,12 +51,12 @@ namespace hdt {
             bool hit = false;
             bool ropeHit = false;
             RE::ProjectileHandle projectile;
-            btVector3 direction{0, 0, 0};
+            RE::NiPoint3 direction{0, 0, 0};
             std::array<uint8_t, 3> piercedBones{};
-            btVector3 weights{0, 0, 0}, piercedPoint{0, 0, 0};
-            btVector3 pinLocal{0, 0, 0}, pinTarget{0, 0, 0}, pinVelocity{0, 0, 0};
+            RE::NiPoint3 weights{0, 0, 0}, piercedPoint{0, 0, 0};
+            RE::NiPoint3 pinLocal{0, 0, 0}, pinTarget{0, 0, 0}, pinVelocity{0, 0, 0};
             float ageAfterHit = 0;
-            btVector3 pinSurface{0, 0, 0}, pinNormal{0, 0, 0};
+            RE::NiPoint3 pinSurface{0, 0, 0}, pinNormal{0, 0, 0};
             float pinStrain = 0;
             bool pinned = false;
             bool dampPending = false;
@@ -104,14 +104,14 @@ namespace hdt {
             std::uintptr_t identity = 0;
             std::uint32_t handle = 0;
             RE::NiPointer<RE::NiAVObject> node;
-            btVector3 a{0, 0, 0}, b{0, 0, 0};
+            RE::NiPoint3 a{0, 0, 0}, b{0, 0, 0};
             float radius = 0;
         };
         std::unordered_map<RE::FormID, std::vector<BannerActorShape>> m_colliderShapes;
         std::unordered_map<RE::FormID, std::vector<ActorCollider>> m_actorColliders;
         void SyncBannerDamage();
         struct BannerPose {
-            std::array<btVector3, 88> position{};
+            std::array<RE::NiPoint3, 88> position{};
             std::array<bool, 88> valid{};
             std::array<bool, 88> fixed{};
             // False until the first simulated pose has been read.
@@ -154,7 +154,7 @@ namespace hdt {
             RE::NiPointer<RE::NiNode> root;
             hdt::IPluginSystem* system = nullptr;
             std::unordered_map<RE::FormID, BannerArrowState> arrows;
-            std::array<btVector3, 88> previousPositions{};
+            std::array<RE::NiPoint3, 88> previousPositions{};
             std::array<BP::Bone, 88> bones{};
             BannerPose pose;
             bool worldContactInitialized = false;
@@ -173,7 +173,7 @@ namespace hdt {
             // Per bone: what holds it while its piece is parked.
             std::array<RE::NiPointer<RE::NiNode>, 88> anchors;
             // Per bone: its turn relative to the cloth around it when it came loose.
-            std::array<btQuaternion, 88> turn{};
+            std::array<RE::NiQuaternion, 88> turn{};
             std::array<bool, 88> turns{};
             BannerWallSurface wall;
         };
