@@ -178,22 +178,23 @@ namespace hdt {
                 if (!system->getWindForce(bone.index, stock)) {
                     continue;
                 }
-                const btVector3 force(stock.x, stock.y, stock.z);
-                const float length = force.length();
+                const RE::NiPoint3 force(stock.x, stock.y, stock.z);
+                const float length = force.Length();
                 if (length <= 0.f) {
                     continue;
                 }
                 const float multiplier = BannerWindScaleFactor(system->getBoneScale(bone.index));
                 const float edge = static_cast<float>(bone.column - 2);
-                btVector3 side(1, 0, 0);
+                RE::NiPoint3 side(1, 0, 0);
                 hdt::BodyState body;
                 if (system->getBodyState(bone.index, body)) {
-                    const btQuaternion q(body.rotation.x, body.rotation.y, body.rotation.z, body.rotation.w);
-                    side = quatRotate(q, btVector3(1, 0, 0));
+                    const RE::NiQuaternion q(body.rotation.w, body.rotation.x, body.rotation.y, body.rotation.z);
+                    side = q.ToRotation().GetVectorX();
                 }
                 const auto wind = force * multiplier;
-                const auto extra = force * (multiplier - 1.0f) + wind * (edge * .225f) + side * (wind.length() * edge * .2f);
-                system->applyCentralForce(bone.index, {extra.x(), extra.y(), extra.z()});
+                const auto extra =
+                    force * (multiplier - 1.0f) + wind * (edge * .225f) + side * (wind.Length() * edge * .2f);
+                system->applyCentralForce(bone.index, {extra.x, extra.y, extra.z});
             }
         }
     }
@@ -257,10 +258,10 @@ namespace hdt {
             if (moved(0, 0) || moved(1, 4)) {
                 continue;
             }
-            const auto origin = convertNi(wall.origin), xAxis = convertNi(wall.xAxis), zAxis = convertNi(wall.zAxis);
-            const auto out = convertNi(wall.yAxis) * -wall.side;
+            const auto origin = wall.origin, xAxis = wall.xAxis, zAxis = wall.zAxis;
+            const auto out = wall.yAxis * -wall.side;
             std::array<hdt::BodyState, 75> bodies{};
-            std::array<btVector3, 75> positions{};
+            std::array<RE::NiPoint3, 75> positions{};
             std::array<bool, 75> free{};
             std::array<float, 75> pushed{};
             for (std::size_t i = 0; i < positions.size(); ++i) {
@@ -284,7 +285,7 @@ namespace hdt {
                     const std::size_t bottom = row % step ? top + step : top, right = column % step ? left + step : left;
                     const std::array<std::size_t, 4> ids{top * 5 + left, top * 5 + right, bottom * 5 + left,
                                                          bottom * 5 + right};
-                    btVector3 at(0, 0, 0);
+                    RE::NiPoint3 at(0, 0, 0);
                     float give = 0;
                     std::array<float, 4> weights{};
                     bool whole = true;
@@ -300,11 +301,11 @@ namespace hdt {
                         continue;
                     }
                     const auto offset = at - origin;
-                    const float distance = wall.At(offset.dot(xAxis), offset.dot(zAxis));
+                    const float distance = wall.At(offset.Dot(xAxis), offset.Dot(zAxis));
                     if (distance == BannerWallSurface::kNone) {
                         continue;
                     }
-                    float depth = kBannerWallMargin - offset.dot(out) - distance;
+                    float depth = kBannerWallMargin - offset.Dot(out) - distance;
                     if (instance.loose[instance.pose.piece[ids[0]]]) {
                         // A piece that fell past the wall stays there.
                         if (depth > kBannerWallMaxShift) {
@@ -313,7 +314,7 @@ namespace hdt {
                     } else {
                         // The top row can hang inside the wall, and pulling the cloth far out of it would tear it.
                         const float room = maxSlope * wall.drop * static_cast<float>(row);
-                        depth = std::min(depth + wall.folds[node], room - (at - positions[left]).dot(out));
+                        depth = std::min(depth + wall.folds[node], room - (at - positions[left]).Dot(out));
                     }
                     if (depth <= 0) {
                         continue;
@@ -333,8 +334,8 @@ namespace hdt {
                     continue;
                 }
                 auto& body = bodies[i];
-                btVector3 velocity(body.linearVelocity.x, body.linearVelocity.y, body.linearVelocity.z);
-                velocity -= out * std::min(velocity.dot(out), 0.f);
+                RE::NiPoint3 velocity(body.linearVelocity.x, body.linearVelocity.y, body.linearVelocity.z);
+                velocity -= out * std::min(velocity.Dot(out), 0.f);
                 body.position = BP::ToVec3(positions[i]);
                 body.linearVelocity = BP::ToVec3(velocity);
                 instance.system->setBodyState(instance.bones[i].id(), body);

@@ -23,7 +23,6 @@ if(NOT EXISTS "${COMMONLIBSSE_NG_ROOT}/CMakeLists.txt")
     message(FATAL_ERROR "Run git submodule update --init --recursive, or set COMMONLIBSSE_NG_ROOT to a CommonLibSSE-NG checkout")
 endif()
 
-find_package(Bullet CONFIG REQUIRED)
 find_package(spdlog CONFIG REQUIRED)
 find_package(TBB CONFIG REQUIRED)
 find_package(directxtk CONFIG REQUIRED)
@@ -77,7 +76,6 @@ target_include_directories(${PROJECT_NAME}
         extern/skse-menu-framework
         "${COMMONLIBSSE_NG_ROOT}/include"
         "${COMMONLIBSSE_NG_ROOT}/extern/openvr/headers"
-        "${BULLET_INCLUDE_DIRS}"
         "${XBYAK_INCLUDE_DIR}"
 )
 
@@ -86,7 +84,6 @@ target_compile_definitions(${PROJECT_NAME}
         BANNER_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
         BANNER_VERSION_MINOR=${PROJECT_VERSION_MINOR}
         BANNER_VERSION_PATCH=${PROJECT_VERSION_PATCH}
-        BT_USE_SSE_IN_API
         NOMINMAX
         WINVER=0x0601
         _WIN32_WINNT=0x0601
@@ -102,10 +99,18 @@ target_compile_definitions(${PROJECT_NAME}
 target_compile_options(${PROJECT_NAME} PRIVATE /Zc:preprocessor /permissive- /utf-8 /Z7 /W4 /wd4201)
 target_link_options(${PROJECT_NAME} PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF /MAP)
 
+# CommonLib defines its vector math in source files, so only link-time optimization can inline it.
+foreach(LTO_TARGET CommonLibSSE ${PROJECT_NAME})
+    set_target_properties(${LTO_TARGET} PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO ON)
+    get_target_property(LTO_IMPORTED ${LTO_TARGET} IMPORTED)
+    if(NOT LTO_IMPORTED)
+        target_compile_options(${LTO_TARGET} PRIVATE "$<$<CONFIG:RelWithDebInfo>:/Ob2>")
+    endif()
+endforeach()
+
 target_link_libraries(${PROJECT_NAME}
     PRIVATE
         CommonLibSSE
-        ${BULLET_LIBRARIES}
         TBB::tbb
         spdlog::spdlog
         Microsoft::DirectXTK

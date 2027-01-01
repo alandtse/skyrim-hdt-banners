@@ -240,9 +240,9 @@ namespace hdt {
                     std::max({a.y, b.y, c.y}) < -limit || std::min({a.y, b.y, c.y}) > limit) {
                     continue;
                 }
-                const btVector3 normal =
-                    btVector3(b.x - a.x, b.y - a.y, b.z - a.z).cross(btVector3(c.x - a.x, c.y - a.y, c.z - a.z));
-                if (std::abs(normal.y()) >= kMinFacing * normal.length() && normal.length2() > 0) {
+                const RE::NiPoint3 normal =
+                    RE::NiPoint3(b.x - a.x, b.y - a.y, b.z - a.z).Cross(RE::NiPoint3(c.x - a.x, c.y - a.y, c.z - a.z));
+                if (std::abs(normal.y) >= kMinFacing * normal.Length() && normal.SqrLength() > 0) {
                     triangles.push_back({a, b, c});
                 }
             }

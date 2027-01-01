@@ -10,7 +10,7 @@
 #include <cmath>
 #include <REL/Version.h>
 #include <cstdint>
-#include <LinearMath/btVector3.h>
+#include "BannerMath.h"
 #include <array>
 #include <algorithm>
 #include <vector>
@@ -275,13 +275,13 @@ namespace hdt {
     }
 
     struct BannerBounds {
-        btVector3 low{BT_LARGE_FLOAT, BT_LARGE_FLOAT, BT_LARGE_FLOAT},
-            high{-BT_LARGE_FLOAT, -BT_LARGE_FLOAT, -BT_LARGE_FLOAT};
+        RE::NiPoint3 low{kBannerFar, kBannerFar, kBannerFar},
+            high{-kBannerFar, -kBannerFar, -kBannerFar};
 
-        void include(const btVector3& p, float radius = 0) {
-            const btVector3 pad(radius, radius, radius);
-            low.setMin(p - pad);
-            high.setMax(p + pad);
+        void include(const RE::NiPoint3& p, float radius = 0) {
+            const RE::NiPoint3 pad(radius, radius, radius);
+            low = Min(low, p - pad);
+            high = Max(high, p + pad);
         }
 
         bool overlaps(const BannerBounds& other) const {
@@ -296,24 +296,24 @@ namespace hdt {
 }
 
 namespace hdt {
-    inline bool BannerSegmentHit(const btVector3& origin, const btVector3& delta, const btVector3& a,
-                                 const btVector3& b, const btVector3& c, float& fraction, float& u, float& v) {
-        const auto e1 = b - a, e2 = c - a, p = delta.cross(e2);
-        const float determinant = e1.dot(p);
+    inline bool BannerSegmentHit(const RE::NiPoint3& origin, const RE::NiPoint3& delta, const RE::NiPoint3& a,
+                                 const RE::NiPoint3& b, const RE::NiPoint3& c, float& fraction, float& u, float& v) {
+        const auto e1 = b - a, e2 = c - a, p = delta.Cross(e2);
+        const float determinant = e1.Dot(p);
         if (std::abs(determinant) < 0.00001f) {
             return false;
         }
         const auto t = origin - a;
-        u = t.dot(p) / determinant;
+        u = t.Dot(p) / determinant;
         if (u < 0 || u > 1) {
             return false;
         }
-        const auto q = t.cross(e1);
-        v = delta.dot(q) / determinant;
+        const auto q = t.Cross(e1);
+        v = delta.Dot(q) / determinant;
         if (v < 0 || u + v > 1) {
             return false;
         }
-        fraction = e2.dot(q) / determinant;
+        fraction = e2.Dot(q) / determinant;
         return fraction >= 0 && fraction <= 1;
     }
 }

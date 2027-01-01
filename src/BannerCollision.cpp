@@ -37,9 +37,9 @@ namespace hdt {
 
         BannerActorCapsule BannerLocalCapsule(const BannerActorCapsule& capsule, const RE::NiTransform& root) {
             const auto inverse = root.rotate.Transpose();
-            const auto origin = convertNi(root.translate);
-            return {convertNi(inverse * convertBt(capsule.a - origin)),
-                    convertNi(inverse * convertBt(capsule.b - origin)), capsule.radius};
+            const auto origin = root.translate;
+            return {inverse * (capsule.a - origin),
+                    inverse * (capsule.b - origin), capsule.radius};
         }
     }
 
@@ -154,15 +154,15 @@ namespace hdt {
                     continue;
                 }
                 const auto pa = a->world.translate, pb = b->world.translate;
-                BannerActorCapsule contact{convertNi(pa), convertNi(pb), segment.radius * scale + 0.75f};
+                BannerActorCapsule contact{pa, pb, segment.radius * scale + 0.75f};
                 if (std::string_view(segment.a) == "NPC Head [Head]") {
                     const auto* neck = pose.nodes[3].get();
                     contact =
-                        MakeBannerHeadCapsule(convertNi(pa), neck ? convertNi(neck->world.translate) : convertNi(pa),
-                                              convertNi(root->world.rotate * RE::NiPoint3(0, 0, 1)), scale);
+                        MakeBannerHeadCapsule(pa, neck ? neck->world.translate : pa,
+                                              root->world.rotate * RE::NiPoint3(0, 0, 1), scale);
                     for (const auto& gear : pose.headgear) {
                         const auto& bound = gear->worldBound;
-                        ExpandBannerHeadForEquipment(contact, convertNi(pa), convertNi(bound.center), bound.radius,
+                        ExpandBannerHeadForEquipment(contact, pa, bound.center, bound.radius,
                                                      scale);
                     }
                 }
@@ -187,16 +187,9 @@ namespace hdt {
                         }
                         const auto& lower = weapon->boundData.boundMin;
                         const auto& upper = weapon->boundData.boundMax;
-                        btTransform world;
-                        world.setIdentity();
-                        world.setOrigin(convertNi(model->world.translate));
-                        const auto x = convertNi(model->world.rotate * RE::NiPoint3(1, 0, 0));
-                        const auto y = convertNi(model->world.rotate * RE::NiPoint3(0, 1, 0));
-                        const auto z = convertNi(model->world.rotate * RE::NiPoint3(0, 0, 1));
-                        world.setBasis(btMatrix3x3(x.x(), y.x(), z.x(), x.y(), y.y(), z.y(), x.z(), y.z(), z.z()));
                         BannerActorCapsule capsule;
-                        if (MakeBannerWeaponCapsule(btVector3(lower.x, lower.y, lower.z),
-                                                    btVector3(upper.x, upper.y, upper.z), world, model->world.scale,
+                        if (MakeBannerWeaponCapsule(RE::NiPoint3(lower.x, lower.y, lower.z),
+                                                    RE::NiPoint3(upper.x, upper.y, upper.z), model->world,
                                                     capsule)) {
                             const auto identity = reinterpret_cast<std::uintptr_t>(model) ^
                                                   (static_cast<std::uintptr_t>(weapon->GetFormID()) << 32);
@@ -284,7 +277,7 @@ namespace hdt {
                     continue;
                 }
                 std::array<BP::Bone, 88> bones{};
-                std::array<btVector3, 88> positions{}, starts{};
+                std::array<RE::NiPoint3, 88> positions{}, starts{};
                 for (size_t index = 0; index < bones.size(); ++index) {
                     bones[index] = banner.bones[index];
                     if (!bones[index]) {
@@ -292,7 +285,7 @@ namespace hdt {
                     }
                     positions[index] = banner.pose.position[index];
                     starts[index] = banner.worldContactInitialized ? banner.previousPositions[index] : positions[index];
-                    if ((positions[index] - starts[index]).length2() > 2048.0f * 2048.0f) {
+                    if ((positions[index] - starts[index]).SqrLength() > 2048.0f * 2048.0f) {
                         starts[index] = positions[index];
                     }
                 }
@@ -314,8 +307,8 @@ namespace hdt {
                         !banner.pose.whole(indices[0], indices[1], indices[2])) {
                         return;
                     }
-                    const std::array<btVector3, 3> start{starts[indices[0]], starts[indices[1]], starts[indices[2]]};
-                    const std::array<btVector3, 3> end{positions[indices[0]], positions[indices[1]],
+                    const std::array<RE::NiPoint3, 3> start{starts[indices[0]], starts[indices[1]], starts[indices[2]]};
+                    const std::array<RE::NiPoint3, 3> end{positions[indices[0]], positions[indices[1]],
                                                        positions[indices[2]]};
                     const std::array<uint8_t, 3> ids{static_cast<uint8_t>(indices[0]), static_cast<uint8_t>(indices[1]),
                                                      static_cast<uint8_t>(indices[2])};
@@ -325,10 +318,10 @@ namespace hdt {
                     }
                     if (banner.damageApplied &&
                         !BannerDamageTrianglePointPresent(
-                            ids, {contact.weights.x(), contact.weights.y(), contact.weights.z()}, banner.damageMask)) {
+                            ids, {contact.weights.x, contact.weights.y, contact.weights.z}, banner.damageMask)) {
                         return;
                     }
-                    if (std::max((current.a - before.a).length2(), (current.b - before.b).length2()) >
+                    if (std::max((current.a - before.a).SqrLength(), (current.b - before.b).SqrLength()) >
                         625.0f * elapsed * elapsed) {
                         auto* eligible = FindBannerStringData(banner.root.get(), "BP_BannerDamageShapes");
                         if (eligible && eligible->value && *eligible->value) {
@@ -366,8 +359,8 @@ namespace hdt {
                         BannerActorCanSweep(old->second[i], capsules[i])) {
                         before = old->second[i].capsule;
                     }
-                    if (std::max((capsules[i].capsule.a - before.a).length2(),
-                                 (capsules[i].capsule.b - before.b).length2()) <= 625.0f * dt * dt) {
+                    if (std::max((capsules[i].capsule.a - before.a).SqrLength(),
+                                 (capsules[i].capsule.b - before.b).SqrLength()) <= 625.0f * dt * dt) {
                         continue;
                     }
                     for (size_t row = 0; row < 14; row += gridStep) {
@@ -442,16 +435,16 @@ namespace hdt {
             m_colliderShapes.clear();
             return;
         }
-        auto distinct = [](const btVector3& x, const btVector3& y, float tolerance) {
-            return (x - y).length2() > tolerance * tolerance;
+        auto distinct = [](const RE::NiPoint3& x, const RE::NiPoint3& y, float tolerance) {
+            return (x - y).SqrLength() > tolerance * tolerance;
         };
         std::vector<std::pair<float, RE::FormID>> order;
         const auto* player = RE::PlayerCharacter::GetSingleton();
-        const auto here = player ? convertNi(player->GetPosition()) : btVector3(0, 0, 0);
+        const auto here = player ? player->GetPosition() : RE::NiPoint3(0, 0, 0);
         for (const auto& [id, shapes] : m_colliderShapes) {
             float distance = std::numeric_limits<float>::max();
             for (const auto& shape : shapes) {
-                distance = std::min(distance, (shape.capsule.a - here).length2());
+                distance = std::min(distance, (shape.capsule.a - here).SqrLength());
             }
             order.emplace_back(id == 0x14 ? -1.f : distance, id);
         }

@@ -3,16 +3,16 @@
 #include "PhysicsBone.h"
 
 namespace hdt {
-    void BannerRuntime::QueueBannerPush(hdt::IPluginSystem* system, const btVector3& center,
-                                        const btVector3& direction, float radius, float falloffPower, float impulse) {
+    void BannerRuntime::QueueBannerPush(hdt::IPluginSystem* system, const RE::NiPoint3& center,
+                                        const RE::NiPoint3& direction, float radius, float falloffPower, float impulse) {
         if (!system || !std::isfinite(impulse) || !std::isfinite(radius) || radius <= 0 ||
-            !std::isfinite(direction.length2()) || direction.length2() < .0001f) {
+            !std::isfinite(direction.SqrLength()) || direction.SqrLength() < .0001f) {
             return;
         }
         hdt::ForceField field;
         field.shape = hdt::ForceFieldShape::Directional;
         field.center = BP::ToVec3(center);
-        field.axis = BP::ToVec3(direction.normalized());
+        field.axis = BP::ToVec3(Normalized(direction));
         field.radius = radius;
         field.falloffPower = falloffPower;
         field.impulse = impulse;
@@ -53,14 +53,14 @@ namespace hdt {
         }
         std::unordered_map<RE::FormID, BannerArrowState> next;
         const unsigned gridStep = BannerGridStep(cachedBones);
-        btVector3 minimum(BT_LARGE_FLOAT, BT_LARGE_FLOAT, BT_LARGE_FLOAT),
-            maximum(-BT_LARGE_FLOAT, -BT_LARGE_FLOAT, -BT_LARGE_FLOAT);
+        RE::NiPoint3 minimum(kBannerFar, kBannerFar, kBannerFar),
+            maximum(-kBannerFar, -kBannerFar, -kBannerFar);
         bool hasGrid = false;
         for (std::size_t bi = 0; bi < pose.position.size(); ++bi) {
             if (pose.valid[bi]) {
                 const auto p = pose.position[bi];
-                minimum.setMin(p);
-                maximum.setMax(p);
+                minimum = Min(minimum, p);
+                maximum = Max(maximum, p);
                 hasGrid = true;
             }
         }
@@ -69,7 +69,7 @@ namespace hdt {
             return;
         }
         const auto clothCenter = (minimum + maximum) * 0.5f;
-        const float clothRadius = (maximum - minimum).length() * 0.5f + 16;
+        const float clothRadius = (maximum - minimum).Length() * 0.5f + 16;
         const float dt = std::clamp(RE::GetSecondsSinceLastFrame(), 0.0f, 0.05f);
         for (auto handle : handles) {
             auto projectile = handle.get();
@@ -101,17 +101,18 @@ namespace hdt {
             }
 
             const auto start = hasPrior ? prior->second.position : end - velocity * dt;
-            btVector3 origin = convertNi(start), delta = convertNi(end - start);
-            const float nearFraction = delta.length2() > 0.001f
-                                           ? std::clamp((clothCenter - origin).dot(delta) / delta.length2(), 0.0f, 1.0f)
-                                           : 0;
+            RE::NiPoint3 origin = start, delta = end - start;
+            const float nearFraction =
+                delta.SqrLength() > 0.001f
+                    ? std::clamp((clothCenter - origin).Dot(delta) / delta.SqrLength(), 0.0f, 1.0f)
+                    : 0;
             if (!state.hit &&
-                (origin + delta * nearFraction - clothCenter).length2() > (clothRadius + 256) * (clothRadius + 256)) {
+                (origin + delta * nearFraction - clothCenter).SqrLength() > (clothRadius + 256) * (clothRadius + 256)) {
                 next.emplace(id, state);
                 continue;
             }
             bool shaftOnly = false;
-            btVector3 impactPoint(0, 0, 0), impactDirection = convertNi(velocity);
+            RE::NiPoint3 impactPoint(0, 0, 0), impactDirection = velocity;
             bool solidImpact = false;
             const auto impactResult = arrow->GetMissileRuntimeData().impactResult;
             for (const auto* impact : arrow->GetProjectileRuntimeData().impacts) {
@@ -126,15 +127,15 @@ namespace hdt {
                     impact->impactResult != RE::ImpactResult::kImpale) {
                     continue;
                 }
-                const auto candidate = convertNi(impact->desiredTargetLoc);
-                if (!std::isfinite(candidate.x()) || !std::isfinite(candidate.y()) || !std::isfinite(candidate.z()) ||
-                    (candidate - convertNi(end)).length2() > 256.0f * 256.0f) {
+                const auto candidate = impact->desiredTargetLoc;
+                if (!std::isfinite(candidate.x) || !std::isfinite(candidate.y) || !std::isfinite(candidate.z) ||
+                    (candidate - end).SqrLength() > 256.0f * 256.0f) {
                     continue;
                 }
                 impactPoint = candidate;
                 solidImpact = true;
-                if (convertNi(impact->negativeVelocity).length2() > 0.0001f) {
-                    impactDirection = -convertNi(impact->negativeVelocity);
+                if (impact->negativeVelocity.SqrLength() > 0.0001f) {
+                    impactDirection = -impact->negativeVelocity;
                 }
                 break;
             }
@@ -143,7 +144,7 @@ namespace hdt {
                  (solidImpact && impactResult == RE::ImpactResult::kImpale)) &&
                 (arrow->GetProjectileRuntimeData().flags.all(RE::Projectile::Flags::kProcessedImpacts) || solidImpact);
             auto* arrowModel = arrow->Get3D();
-            btVector3 shaftCenter = arrowModel ? convertNi(arrowModel->worldBound.center) : convertNi(end);
+            RE::NiPoint3 shaftCenter = arrowModel ? arrowModel->worldBound.center : end;
             float halfShaftLength = 40.0f;
             float bestBound = 0;
             auto inspectBounds = [&](auto&& self, RE::NiAVObject* object) -> void {
@@ -155,8 +156,8 @@ namespace hdt {
                     const float radius = bound.radius * object->world.scale;
                     if (radius > bestBound && radius > 4 && radius < 128) {
                         bestBound = radius;
-                        shaftCenter = convertNi(object->world.translate +
-                                                object->world.rotate * (bound.center * object->world.scale));
+                        shaftCenter = object->world.translate +
+                                                object->world.rotate * (bound.center * object->world.scale);
                         halfShaftLength = radius;
                     }
                 }
@@ -170,38 +171,38 @@ namespace hdt {
                 inspectBounds(inspectBounds, arrowModel);
             }
             if (bestBound == 0 && arrowModel && arrowModel->worldBound.radius > 4 &&
-                arrowModel->worldBound.radius < 128 && (shaftCenter - convertNi(end)).length2() < 256.0f * 256.0f) {
+                arrowModel->worldBound.radius < 128 && (shaftCenter - end).SqrLength() < 256.0f * 256.0f) {
                 halfShaftLength = arrowModel->worldBound.radius;
             } else if (bestBound == 0) {
-                shaftCenter = solidImpact && impactDirection.length2() > 0.0001f
-                                  ? impactPoint - impactDirection.normalized() * halfShaftLength
-                                  : convertNi(end);
+                shaftCenter = solidImpact && impactDirection.SqrLength() > 0.0001f
+                                  ? impactPoint - Normalized(impactDirection) * halfShaftLength
+                                  : end;
             }
-            if (!state.hit && alreadyEmbedded && (!hasPrior || delta.length2() < 0.001f)) {
-                btVector3 flightDirection = impactDirection;
-                if (flightDirection.length2() < 0.0001f) {
+            if (!state.hit && alreadyEmbedded && (!hasPrior || delta.SqrLength() < 0.001f)) {
+                RE::NiPoint3 flightDirection = impactDirection;
+                if (flightDirection.SqrLength() < 0.0001f) {
                     flightDirection = state.direction;
                 }
-                if (arrowModel && flightDirection.length2() > 0.0001f) {
-                    flightDirection.normalize();
+                if (arrowModel && flightDirection.SqrLength() > 0.0001f) {
+                    flightDirection.Unitize();
                     origin = shaftCenter - flightDirection * halfShaftLength;
                     delta = flightDirection * (2 * halfShaftLength);
                     shaftOnly = true;
                 }
             }
             const auto hanger = clothCenter;
-            const float fraction = delta.length2() > 0.001f
-                                       ? std::clamp((hanger - origin).dot(delta) / delta.length2(), 0.0f, 1.0f)
+            const float fraction = delta.SqrLength() > 0.001f
+                                       ? std::clamp((hanger - origin).Dot(delta) / delta.SqrLength(), 0.0f, 1.0f)
                                        : 0.0f;
-            if (!state.hit && (origin + delta * fraction - hanger).length2() > clothRadius * clothRadius) {
+            if (!state.hit && (origin + delta * fraction - hanger).SqrLength() > clothRadius * clothRadius) {
                 next.emplace(id, state);
                 continue;
             }
             float best = 2.0f;
-            btVector3 hitPoints[3]{};
+            RE::NiPoint3 hitPoints[3]{};
             std::array<uint8_t, 3> hitIndex{};
             float hitWeights[3]{};
-            if (!state.hit && delta.length2() > 0.001f) {
+            if (!state.hit && delta.SqrLength() > 0.001f) {
                 for (int r = 0; r < 14; r += gridStep) {
                     for (int c = 0; c < 4; c += gridStep) {
                         int quad[4]{};
@@ -219,11 +220,11 @@ namespace hdt {
                             if (!pose.whole(quad[tri[0]], quad[tri[1]], quad[tri[2]])) {
                                 continue;
                             }
-                            const std::array<btVector3, 3> surface{pose.position[quad[tri[0]]],
+                            const std::array<RE::NiPoint3, 3> surface{pose.position[quad[tri[0]]],
                                                                    pose.position[quad[tri[1]]],
                                                                    pose.position[quad[tri[2]]]};
                             float distance;
-                            btVector3 weights;
+                            RE::NiPoint3 weights;
                             if (!BannerArrowClothHit(origin, delta, surface,
                                                      std::max(1.0f, 3.0f * m_bannerRoot->world.scale), distance,
                                                      weights) ||
@@ -238,7 +239,7 @@ namespace hdt {
                                 }
                                 const auto& damaged = m_bannerDamage.at(owner->GetFormID());
                                 if (!BannerDamageTrianglePointPresent(
-                                        ids, {weights.x(), weights.y(), weights.z()},
+                                        ids, {weights.x, weights.y, weights.z},
                                         damaged.coverage[std::max(1, damaged.appliedStage) - 1])) {
                                     continue;
                                 }
@@ -269,9 +270,9 @@ namespace hdt {
                 if (ropeSegment < 87 && !shaftOnly) {
                     if (!shaftOnly && (!pose.fixed[ropeSegment] || !pose.fixed[ropeSegment + 1])) {
                         const auto pa = pose.position[ropeSegment], pb = pose.position[ropeSegment + 1];
-                        QueueBannerPush(m_bannerSystem, pa.lerp(pb, ropeAlong), delta,
-                                        std::max(1.f, (pb - pa).length() * 1.5f), 1.f,
-                                        BannerArrowImpactMagnitude(convertNi(velocity).length()));
+                        QueueBannerPush(m_bannerSystem, Lerp(pa, pb, ropeAlong), delta,
+                                        std::max(1.f, (pb - pa).Length() * 1.5f), 1.f,
+                                        BannerArrowImpactMagnitude(velocity.Length()));
                     }
                     state.hit = true;
                     state.ropeHit = true;
@@ -281,22 +282,22 @@ namespace hdt {
                     continue;
                 }
                 if (best <= 1 && ropeSegment == 88) {
-                    btVector3 contact(0, 0, 0);
+                    RE::NiPoint3 contact(0, 0, 0);
                     for (int i = 0; i < 3; ++i) {
                         contact += hitPoints[i] * hitWeights[i];
                     }
                     if (!shaftOnly) {
                         QueueBannerPush(m_bannerSystem, contact, delta, 120.f, 1.f,
-                                        BannerArrowImpactMagnitude(convertNi(velocity).length()));
+                                        BannerArrowImpactMagnitude(velocity.Length()));
                     }
                     state.hit = true;
                     state.ageAfterHit = 0;
                     if (!shaftOnly) {
                         ApplyBannerEnchantmentHit(arrow->GetArrowRuntimeData().enchantItem, m_bannerReference);
                     }
-                    state.direction = delta.normalized();
+                    state.direction = Normalized(delta);
                     state.piercedPoint = contact;
-                    state.weights = btVector3(hitWeights[0], hitWeights[1], hitWeights[2]);
+                    state.weights = RE::NiPoint3(hitWeights[0], hitWeights[1], hitWeights[2]);
                     state.piercedBones = hitIndex;
                 }
             }
@@ -307,7 +308,7 @@ namespace hdt {
                     state.pinned = false;
                 } else if (!state.pinned && state.ageAfterHit <= 6.0f) {
                     auto incoming =
-                        impactDirection.length2() > 0.0001f ? impactDirection.normalized() : state.direction;
+                        impactDirection.SqrLength() > 0.0001f ? Normalized(impactDirection) : state.direction;
                     const bool shaftReaches =
                         solidImpact
                             ? BannerArrowBackingReach(state.piercedPoint, impactPoint, incoming, 2 * halfShaftLength)
@@ -315,19 +316,19 @@ namespace hdt {
                     if (shaftReaches) {
                         auto* cell = owner->GetParentCell();
                         auto* world = cell ? cell->GetbhkWorld() : nullptr;
-                        const auto expected = solidImpact ? impactPoint : convertNi(end);
-                        btVector3 target(0, 0, 0), bestSurface(0, 0, 0), bestNormal(0, 0, 0);
+                        const auto expected = solidImpact ? impactPoint : end;
+                        RE::NiPoint3 target(0, 0, 0), bestSurface(0, 0, 0), bestNormal(0, 0, 0);
                         float bestDistance = std::numeric_limits<float>::max();
                         bool foundSurface = false;
-                        auto probe = [&](const btVector3& from, const btVector3& to) {
+                        auto probe = [&](const RE::NiPoint3& from, const RE::NiPoint3& to) {
                             if (!world) {
                                 return;
                             }
                             RE::bhkPickData pick{};
                             pick.rayOutput.Reset();
                             const float scale = RE::bhkWorld::GetWorldScale();
-                            pick.rayInput.from = RE::hkVector4(convertBt(from * scale));
-                            pick.rayInput.to = RE::hkVector4(convertBt(to * scale));
+                            pick.rayInput.from = RE::hkVector4(from * scale);
+                            pick.rayInput.to = RE::hkVector4(to * scale);
                             pick.ray = pick.rayInput.to - pick.rayInput.from;
                             pick.rayInput.enableShapeCollectionFilter = true;
                             pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kClutter);
@@ -335,14 +336,14 @@ namespace hdt {
                                 return;
                             }
                             const auto surface = from + (to - from) * pick.rayOutput.hitFraction;
-                            const float distance = (surface - expected).length2();
+                            const float distance = (surface - expected).SqrLength();
                             if (distance >= bestDistance || (solidImpact && distance > 32.0f * 32.0f)) {
                                 return;
                             }
                             alignas(16) float normal[4];
                             _mm_store_ps(normal, pick.rayOutput.normal.quad);
-                            const btVector3 n(normal[0], normal[1], normal[2]);
-                            if (n.length2() < .0001f) {
+                            const RE::NiPoint3 n(normal[0], normal[1], normal[2]);
+                            if (n.SqrLength() < .0001f) {
                                 return;
                             }
                             bestDistance = distance;
@@ -351,7 +352,7 @@ namespace hdt {
                             foundSurface = true;
                         };
                         probe(expected - incoming * (2 * halfShaftLength + 16), expected + incoming * 24);
-                        const btVector3 axes[]{btVector3(1, 0, 0), btVector3(0, 1, 0), btVector3(0, 0, 1)};
+                        const RE::NiPoint3 axes[]{RE::NiPoint3(1, 0, 0), RE::NiPoint3(0, 1, 0), RE::NiPoint3(0, 0, 1)};
                         for (const auto& axis : axes) {
                             probe(expected - axis * 24, expected + axis * 24);
                             probe(expected + axis * 24, expected - axis * 24);
@@ -366,29 +367,29 @@ namespace hdt {
                                                          1.25f * m_bannerRoot->world.scale, target);
                         }
                         if (foundSurface) {
-                            state.pinLocal = convertNi(model->world.rotate.Transpose() *
-                                                       convertBt(target - convertNi(model->world.translate))) /
+                            state.pinLocal = (model->world.rotate.Transpose() *
+                                                       (target - model->world.translate)) /
                                              model->world.scale;
                             state.pinTarget = target;
                             state.pinSurface = bestDistance < std::numeric_limits<float>::max() ? bestSurface : impactPoint;
                             const auto away = target - state.pinSurface;
-                            state.pinNormal = away.length2() > 0.0001f ? away.normalized() : btVector3(0, 0, 0);
-                            state.pinVelocity.setZero();
+                            state.pinNormal = away.SqrLength() > 0.0001f ? Normalized(away) : RE::NiPoint3(0, 0, 0);
+                            state.pinVelocity = {};
                             state.pinned = true;
                             state.dampPending = true;
                         }
                     }
                 }
                 if (state.pinned) {
-                    const auto target = convertNi(model->world.translate +
-                                                  model->world.rotate * convertBt(state.pinLocal * model->world.scale));
+                    const auto target = model->world.translate +
+                                                  model->world.rotate * (state.pinLocal * model->world.scale);
                     const auto movement = target - state.pinTarget;
-                    if (movement.length2() > 128.0f * 128.0f) {
+                    if (movement.SqrLength() > 128.0f * 128.0f) {
                         state.pinned = false;
                     } else {
                         state.pinVelocity = movement / std::clamp(RE::GetSecondsSinceLastFrame(), 0.001f, 0.25f);
-                        if (state.pinVelocity.length2() > 4000000) {
-                            state.pinVelocity *= 2000 / state.pinVelocity.length();
+                        if (state.pinVelocity.SqrLength() > 4000000) {
+                            state.pinVelocity *= 2000 / state.pinVelocity.Length();
                         }
                         state.pinTarget = target;
                     }
@@ -401,33 +402,33 @@ namespace hdt {
 
 
     namespace {
-        bool SegmentHitsTriangle(const btVector3& p, const btVector3& q, const btVector3& a, const btVector3& b,
-                                 const btVector3& c, float pad) {
-            const btVector3 direction = q - p;
-            const btVector3 edge1 = b - a, edge2 = c - a;
-            const btVector3 h = direction.cross(edge2);
-            const float determinant = edge1.dot(h);
+        bool SegmentHitsTriangle(const RE::NiPoint3& p, const RE::NiPoint3& q, const RE::NiPoint3& a,
+                                 const RE::NiPoint3& b, const RE::NiPoint3& c, float pad) {
+            const RE::NiPoint3 direction = q - p;
+            const RE::NiPoint3 edge1 = b - a, edge2 = c - a;
+            const RE::NiPoint3 h = direction.Cross(edge2);
+            const float determinant = edge1.Dot(h);
             if (std::abs(determinant) < 1.0e-6f) {
                 return false;
             }
             const float inverse = 1.0f / determinant;
-            const btVector3 s = p - a;
-            const float u = inverse * s.dot(h);
+            const RE::NiPoint3 s = p - a;
+            const float u = inverse * s.Dot(h);
             if (u < -pad || u > 1.0f + pad) {
                 return false;
             }
-            const btVector3 qv = s.cross(edge1);
-            const float v = inverse * direction.dot(qv);
+            const RE::NiPoint3 qv = s.Cross(edge1);
+            const float v = inverse * direction.Dot(qv);
             if (v < -pad || u + v > 1.0f + pad) {
                 return false;
             }
-            const float t = inverse * edge2.dot(qv);
+            const float t = inverse * edge2.Dot(qv);
             return t >= -pad && t <= 1.0f + pad;
         }
     }
 
-    void BannerRuntime::QueueBannerTear(RE::FormID reference, const btVector3& beforeA, const btVector3& beforeB,
-                                        const btVector3& currentA, const btVector3& currentB, unsigned hits) {
+    void BannerRuntime::QueueBannerTear(RE::FormID reference, const RE::NiPoint3& beforeA, const RE::NiPoint3& beforeB,
+                                        const RE::NiPoint3& currentA, const RE::NiPoint3& currentB, unsigned hits) {
         if (!BP::Settings::bEnableTearing || hits < static_cast<unsigned>(BP::Settings::iTearHits)) {
             return;
         }
@@ -437,8 +438,8 @@ namespace hdt {
         }
         if (!m_tearRequests.empty()) {
             const auto& last = m_tearRequests.back();
-            if (last.reference == reference && (last.currentA - currentA).length2() < 1.0e-6f &&
-                (last.currentB - currentB).length2() < 1.0e-6f) {
+            if (last.reference == reference && (last.currentA - currentA).SqrLength() < 1.0e-6f &&
+                (last.currentB - currentB).SqrLength() < 1.0e-6f) {
                 return;
             }
         }
@@ -470,7 +471,7 @@ namespace hdt {
                     const auto closest = BannerClosestCapsuleTriangle(
                         shape.capsule, {pose.position[a], pose.position[b], pose.position[c]});
                     const float reach = shape.capsule.radius + kBannerTouchDistance;
-                    return (closest.cloth - closest.capsule).length2() < reach * reach;
+                    return (closest.cloth - closest.capsule).SqrLength() < reach * reach;
                 };
                 for (std::size_t row = 0; row + step < kBannerClothBones / kBannerColumns; row += step) {
                     for (std::size_t column = 0; column + step < kBannerColumns; column += step) {
@@ -523,7 +524,8 @@ namespace hdt {
                         !system->getBodyState(springs[i].boneB, b)) {
                         continue;
                     }
-                    const btVector3 pa(a.position.x, a.position.y, a.position.z), pb(b.position.x, b.position.y, b.position.z);
+                    const RE::NiPoint3 pa(a.position.x, a.position.y, a.position.z),
+                        pb(b.position.x, b.position.y, b.position.z);
                     if (SegmentHitsTriangle(pa, pb, request.beforeA, request.beforeB, request.currentA, 0.1f) ||
                         SegmentHitsTriangle(pa, pb, request.beforeB, request.currentB, request.currentA, 0.1f)) {
                         system->breakSpring(i);
@@ -546,9 +548,9 @@ namespace hdt {
                     instance.springStrain[i] = 0;
                     continue;
                 }
-                const btVector3 delta(a.position.x - b.position.x, a.position.y - b.position.y,
+                const RE::NiPoint3 delta(a.position.x - b.position.x, a.position.y - b.position.y,
                                       a.position.z - b.position.z);
-                if (delta.length() > spring.maxDistance * BP::Settings::fTearStretch) {
+                if (delta.Length() > spring.maxDistance * BP::Settings::fTearStretch) {
                     stretched = true;
                     if (!settled || instance.pullSeconds <= 0.f) {
                         instance.springStrain[i] = 0;
@@ -739,34 +741,34 @@ namespace hdt {
         const auto& pieces = instance.pose.piece;
         const unsigned gridStep = BannerGridStep(instance.bones);
         std::array<hdt::BodyState, kBannerBones> bodies{};
-        std::array<btVector3, kBannerBones> position{};
+        std::array<RE::NiPoint3, kBannerBones> position{};
         std::array<bool, kBannerBones> valid{};
         for (std::size_t i = 0; i < kBannerBones; ++i) {
             valid[i] = instance.bones[i] && instance.loose[pieces[i]] &&
                        instance.system->getBodyState(instance.bones[i].id(), bodies[i]);
-            position[i] = btVector3(bodies[i].position.x, bodies[i].position.y, bodies[i].position.z);
+            position[i] = RE::NiPoint3(bodies[i].position.x, bodies[i].position.y, bodies[i].position.z);
         }
-        std::vector<btVector3> hands;
+        std::vector<RE::NiPoint3> hands;
         if (auto* skeleton = player->Get3D(false)) {
             for (const char* name : {"NPC L Hand [LHnd]", "NPC R Hand [RHnd]"}) {
                 if (const auto* hand = skeleton->GetObjectByName(name)) {
-                    hands.push_back(convertNi(hand->world.translate));
+                    hands.push_back(hand->world.translate);
                 }
             }
         }
         if (const auto* nodes = REL::Module::IsVR() ? player->GetVRNodeData() : nullptr) {
             for (const auto& hand : {nodes->LeftMeleeWeaponOffsetNode, nodes->RightMeleeWeaponOffsetNode}) {
                 if (hand) {
-                    hands.push_back(convertNi(hand->world.translate));
+                    hands.push_back(hand->world.translate);
                 }
             }
         }
-        const auto playerPosition = convertNi(player->GetPosition());
+        const auto playerPosition = player->GetPosition();
         for (std::size_t piece = 0; piece < kBannerBones; ++piece) {
             if (!instance.loose[piece] || instance.gone[piece]) {
                 continue;
             }
-            btVector3 center(0, 0, 0), low(1e9f, 1e9f, 1e9f), high(-1e9f, -1e9f, -1e9f);
+            RE::NiPoint3 center(0, 0, 0), low(1e9f, 1e9f, 1e9f), high(-1e9f, -1e9f, -1e9f);
             float count = 0, farthest = 0;
             bool reached = false;
             for (std::size_t i = 0; i < kBannerBones; ++i) {
@@ -774,12 +776,12 @@ namespace hdt {
                     continue;
                 }
                 center += position[i];
-                low.setMin(position[i]);
-                high.setMax(position[i]);
+                low = Min(low, position[i]);
+                high = Max(high, position[i]);
                 ++count;
-                farthest = std::max(farthest, (position[i] - playerPosition).length());
-                reached = reached || std::ranges::any_of(hands, [&](const btVector3& hand) {
-                              return (hand - position[i]).length2() < kReach * kReach;
+                farthest = std::max(farthest, (position[i] - playerPosition).Length());
+                reached = reached || std::ranges::any_of(hands, [&](const RE::NiPoint3& hand) {
+                              return (hand - position[i]).SqrLength() < kReach * kReach;
                           });
             }
             if (count == 0) {
@@ -822,33 +824,32 @@ namespace hdt {
             // Cloth balanced on its edge needs a push to fall over. Cloth draped over something must not be pushed for ever.
             const bool balanced = upright && rest.calm > 0.15f && instance.pushed[piece] < 2.0f && !reached && !pinned;
             instance.pushed[piece] += balanced ? dt : 0.0f;
-            btVector3 push(0, 0, 0);
+            RE::NiPoint3 push(0, 0, 0);
             for (std::size_t i = 0; i < kBannerClothBones; ++i) {
-                btMatrix3x3 frame;
+                RE::NiMatrix3 frame;
                 if (!valid[i] || pieces[i] != piece || !BannerClothFrame(position, valid, pieces, i, gridStep, frame)) {
                     continue;
                 }
                 auto& body = bodies[i];
-                const btQuaternion current(body.rotation.x, body.rotation.y, body.rotation.z, body.rotation.w);
-                btQuaternion cloth;
-                frame.getRotation(cloth);
+                const RE::NiQuaternion current(body.rotation.w, body.rotation.x, body.rotation.y, body.rotation.z);
+                const RE::NiQuaternion cloth(frame);
                 if (balanced) {
-                    if (push.fuzzyZero()) {
-                        push = frame.getColumn(2);
-                        push.setZ(0);
+                    if (push == RE::NiPoint3()) {
+                        push = frame.GetVectorZ();
+                        push.z = 0;
                     }
                     constexpr float kTopple = 150.0f;
-                    const auto kick = push * (kTopple * dt * (position[i].z() - low.z()) / (high.z() - low.z()));
-                    body.linearVelocity.x += kick.x();
-                    body.linearVelocity.y += kick.y();
+                    const auto kick = push * (kTopple * dt * (position[i].z - low.z) / (high.z - low.z));
+                    body.linearVelocity.x += kick.x;
+                    body.linearVelocity.y += kick.y;
                 }
                 if (!instance.turns[i]) {
                     instance.turns[i] = true;
-                    instance.turn[i] = cloth.inverse() * current;
+                    instance.turn[i] = RotationBetween(cloth, current);
                     continue;
                 }
-                const auto turned = current.slerp(cloth * instance.turn[i], 1.0f - std::exp(-12.0f * dt)).normalized();
-                body.rotation = {turned.x(), turned.y(), turned.z(), turned.w()};
+                const auto turned = TurnTowards(current, cloth, instance.turn[i], 1.0f - std::exp(-12.0f * dt));
+                body.rotation = {turned.x, turned.y, turned.z, turned.w};
                 instance.system->setBodyState(instance.bones[i].id(), body);
             }
         }
@@ -887,7 +888,7 @@ namespace hdt {
                     }
                     if (instance.damageApplied &&
                         !BannerDamageTrianglePointPresent(state.piercedBones,
-                                                          {state.weights.x(), state.weights.y(), state.weights.z()},
+                                                          {state.weights.x, state.weights.y, state.weights.z},
                                                           instance.damageMask)) {
                         state.pinned = false;
                         state.ageAfterHit = 7.f;
@@ -902,7 +903,7 @@ namespace hdt {
                     }
                     std::array<hdt::BodyState, 3> bodies{};
                     std::array<std::uint32_t, 3> ids{};
-                    std::array<btVector3, 3> positions{}, velocities{};
+                    std::array<RE::NiPoint3, 3> positions{}, velocities{};
                     std::array<float, 3> inverseMass{};
                     bool valid = true;
                     for (std::size_t i = 0; i < 3; ++i) {
@@ -916,17 +917,17 @@ namespace hdt {
                             valid = false;
                             break;
                         }
-                        positions[i] = btVector3(bodies[i].position.x, bodies[i].position.y, bodies[i].position.z);
-                        velocities[i] = btVector3(bodies[i].linearVelocity.x, bodies[i].linearVelocity.y,
+                        positions[i] = RE::NiPoint3(bodies[i].position.x, bodies[i].position.y, bodies[i].position.z);
+                        velocities[i] = RE::NiPoint3(bodies[i].linearVelocity.x, bodies[i].linearVelocity.y,
                                                   bodies[i].linearVelocity.z);
                         inverseMass[i] = instance.system->getInverseMass(ids[i]);
                     }
                     if (valid && pass == 0) {
-                        btVector3 point(0, 0, 0);
+                        RE::NiPoint3 point(0, 0, 0);
                         for (std::size_t i = 0; i < 3; ++i) {
                             point += positions[i] * state.weights[i];
                         }
-                        if ((state.pinTarget - point).length() > 8.0f) {
+                        if ((state.pinTarget - point).Length() > 8.0f) {
                             state.pinStrain += std::clamp(RE::GetSecondsSinceLastFrame(), 0.f, 0.1f);
                         } else {
                             state.pinStrain = 0;
@@ -943,12 +944,12 @@ namespace hdt {
                         state.ageAfterHit = 7.0f;
                         continue;
                     }
-                    if (state.pinNormal.length2() > 0.5f) {
+                    if (state.pinNormal.SqrLength() > 0.5f) {
                         for (std::size_t i = 0; i < 3; ++i) {
-                            const float depth = state.pinNormal.dot(positions[i] - state.pinSurface) - 0.5f;
+                            const float depth = state.pinNormal.Dot(positions[i] - state.pinSurface) - 0.5f;
                             if (depth < 0.f) {
                                 positions[i] -= state.pinNormal * depth;
-                                velocities[i] -= state.pinNormal * std::min(0.f, state.pinNormal.dot(velocities[i]));
+                                velocities[i] -= state.pinNormal * std::min(0.f, state.pinNormal.Dot(velocities[i]));
                             }
                         }
                     }
@@ -958,7 +959,7 @@ namespace hdt {
                         instance.system->setBodyState(ids[i], bodies[i]);
                         instance.previousPositions[state.piercedBones[i]] = positions[i];
                     }
-                    if (pass == 2 && state.pinNormal.length2() > 0.5f) {
+                    if (pass == 2 && state.pinNormal.SqrLength() > 0.5f) {
                         for (std::size_t index = 0; index < 75; ++index) {
                             if (!instance.bones[index] || instance.pose.fixed[index] ||
                                 index == state.piercedBones[0] || index == state.piercedBones[1] ||
@@ -969,18 +970,18 @@ namespace hdt {
                             if (!instance.system->getBodyState(instance.bones[index].id(), body)) {
                                 continue;
                             }
-                            const btVector3 position(body.position.x, body.position.y, body.position.z);
+                            const RE::NiPoint3 position(body.position.x, body.position.y, body.position.z);
                             const auto offset = position - state.pinSurface;
-                            const float depth = state.pinNormal.dot(offset) - 0.5f;
-                            if (offset.length2() > 64.f * 64.f || depth >= 0.f || depth < -48.f) {
+                            const float depth = state.pinNormal.Dot(offset) - 0.5f;
+                            if (offset.SqrLength() > 64.f * 64.f || depth >= 0.f || depth < -48.f) {
                                 continue;
                             }
                             const auto moved = position - state.pinNormal * depth;
                             body.position = BP::ToVec3(moved);
-                            const btVector3 velocity(body.linearVelocity.x, body.linearVelocity.y,
+                            const RE::NiPoint3 velocity(body.linearVelocity.x, body.linearVelocity.y,
                                                      body.linearVelocity.z);
                             body.linearVelocity = BP::ToVec3(
-                                velocity - state.pinNormal * std::min(0.f, state.pinNormal.dot(velocity)));
+                                velocity - state.pinNormal * std::min(0.f, state.pinNormal.Dot(velocity)));
                             instance.system->setBodyState(instance.bones[index].id(), body);
                             instance.previousPositions[index] = moved;
                         }
@@ -1150,7 +1151,7 @@ namespace hdt {
         struct Effect {
             RE::FormID id;
             RE::TESObjectCELL* cell;
-            btVector3 from, to, direction;
+            RE::NiPoint3 from, to, direction;
             float radius, speed, magnitude;
             bool continuous, blast, damage, heat, devastating;
             bool vortex = false;
@@ -1180,8 +1181,8 @@ namespace hdt {
             if (!runtime.spell && !runtime.avEffect && !dragonBreath) {
                 continue;
             }
-            const auto end = convertNi(p->GetPosition());
-            if (!std::isfinite(end.x()) || !std::isfinite(end.y()) || !std::isfinite(end.z())) {
+            const auto end = p->GetPosition();
+            if (!std::isfinite(end.x) || !std::isfinite(end.y) || !std::isfinite(end.z)) {
                 continue;
             }
             const auto id = p->GetFormID();
@@ -1205,19 +1206,19 @@ namespace hdt {
             const bool heat =
                 MagicMatchesKeywords(runtime.spell, runtime.avEffect, base, BP::Settings::triggerBurnKeywords);
             const bool continuous = base->IsBeam() || base->IsFlamethrower() || (dragonBreath && base->IsCone());
-            auto direction = convertNi(runtime.linearVelocity);
-            if (direction.length2() < .001f) {
+            auto direction = runtime.linearVelocity;
+            if (direction.SqrLength() < .001f) {
                 const float pitch = p->GetAngleX(), yaw = p->GetAngleZ();
                 direction = {std::sin(yaw) * std::cos(pitch), std::cos(yaw) * std::cos(pitch), -std::sin(pitch)};
             }
-            if (!std::isfinite(direction.length2()) || direction.length2() < .001f) {
+            if (!std::isfinite(direction.SqrLength()) || direction.SqrLength() < .001f) {
                 continue;
             }
-            direction.normalize();
+            direction.Unitize();
             auto from = tracked
-                            ? convertNi(state.position)
-                            : end - convertNi(runtime.linearVelocity) * std::min(dt, std::max(0.f, runtime.livingTime));
-            if ((end - from).length2() > 4096.f * 4096.f) {
+                            ? state.position
+                            : end - runtime.linearVelocity * std::min(dt, std::max(0.f, runtime.livingTime));
+            if ((end - from).SqrLength() > 4096.f * 4096.f) {
                 from = end;
             }
             auto to = end;
@@ -1229,7 +1230,7 @@ namespace hdt {
                     if (std::isfinite(data.initialCollisionSphereRadius)) {
                         radius = std::max(radius, std::clamp(std::abs(data.initialCollisionSphereRadius), 16.f, 280.f));
                     }
-                    const float travel = (end - convertNi(data.origin)).length();
+                    const float travel = (end - data.origin).Length();
                     if (std::isfinite(travel) && std::isfinite(data.coneAngleTangent)) {
                         radius = std::clamp(radius + std::abs(data.coneAngleTangent) * travel, 16.f, 280.f);
                     }
@@ -1246,7 +1247,7 @@ namespace hdt {
                 }
             }
             const bool fading = runtime.flags.any(RE::Projectile::Flags::kDestroyed, RE::Projectile::Flags::kFading);
-            if (!fading || (!continuous && (to - from).length2() > .001f)) {
+            if (!fading || (!continuous && (to - from).SqrLength() > .001f)) {
                 effects.push_back({id, p->GetParentCell(), from, to, direction, radius,
                                    BannerMagicImpulseBudget(voice, continuous, base->data.force, dt) * intensity,
                                    magnitude, continuous, false, damages, heat, devastating});
@@ -1255,9 +1256,9 @@ namespace hdt {
             if (explosion && !runtime.impacts.empty()) {
                 const auto* impact = runtime.impacts.front();
                 if (impact) {
-                    const auto at = convertNi(impact->desiredTargetLoc);
+                    const auto at = impact->desiredTargetLoc;
                     const float r = explosion->data.radius;
-                    if (std::isfinite(at.length2()) && (at - end).length2() < 512.f * 512.f && std::isfinite(r) &&
+                    if (std::isfinite(at.SqrLength()) && (at - end).SqrLength() < 512.f * 512.f && std::isfinite(r) &&
                         r > 0) {
                         effects.push_back(
                             {id,
@@ -1318,9 +1319,9 @@ namespace hdt {
             if (!destructive) {
                 continue;
             }
-            const auto origin = convertNi(hazard->GetPosition());
+            const auto origin = hazard->GetPosition();
             const float radius = runtime.radius * 22.f;
-            if (!std::isfinite(origin.length2()) || !std::isfinite(radius) || radius <= 0) {
+            if (!std::isfinite(origin.SqrLength()) || !std::isfinite(radius) || radius <= 0) {
                 continue;
             }
             const auto id = hazard->GetFormID();
@@ -1351,8 +1352,8 @@ namespace hdt {
             if (!caster || !spell || caster->IsDeleted() || caster->IsDisabled()) {
                 continue;
             }
-            const auto origin = convertNi(caster->GetPosition());
-            if (!std::isfinite(origin.length2())) {
+            const auto origin = caster->GetPosition();
+            if (!std::isfinite(origin.SqrLength())) {
                 continue;
             }
             for (auto* effect : spell->effects) {
@@ -1403,8 +1404,8 @@ namespace hdt {
                     continue;
                 }
                 std::array<BP::Bone, 88> bones{};
-                std::array<btVector3, 88> positions{};
-                btVector3 center(0, 0, 0);
+                std::array<RE::NiPoint3, 88> positions{};
+                RE::NiPoint3 center(0, 0, 0);
                 const unsigned gridStep = BannerGridStep(instance.bones);
                 const unsigned boneCount = gridStep == 1 ? 75 : 24;
                 for (unsigned i = 0; i < 75; ++i) {
@@ -1423,7 +1424,7 @@ namespace hdt {
                 float extent = 0;
                 for (unsigned i = 0; i < 88; ++i) {
                     if (bones[i]) {
-                        extent = std::max(extent, (positions[i] - center).length());
+                        extent = std::max(extent, (positions[i] - center).Length());
                     }
                 }
                 for (const auto& effect : effects) {
@@ -1439,14 +1440,14 @@ namespace hdt {
                         continue;
                     }
                     const auto delta = effect.to - effect.from;
-                    const float len2 = delta.length2();
+                    const float len2 = delta.SqrLength();
                     const float fraction =
-                        len2 > .0001f ? std::clamp((center - effect.from).dot(delta) / len2, 0.f, 1.f) : 0;
-                    if ((center - (effect.from + delta * fraction)).length2() >
+                        len2 > .0001f ? std::clamp((center - effect.from).Dot(delta) / len2, 0.f, 1.f) : 0;
+                    if ((center - (effect.from + delta * fraction)).SqrLength() >
                         (extent + effect.radius) * (extent + effect.radius)) {
                         continue;
                     }
-                    btVector3 contact(0, 0, 0);
+                    RE::NiPoint3 contact(0, 0, 0);
                     float best = 2;
                     bool hit = false, ropeHit = false;
                     for (unsigned face = 0; face < 112 / (gridStep * gridStep); ++face) {
@@ -1455,7 +1456,7 @@ namespace hdt {
                             continue;
                         }
                         float at;
-                        btVector3 weights;
+                        RE::NiPoint3 weights;
                         if (!BannerArrowClothHit(effect.from, delta,
                                                  {positions[ids[0]], positions[ids[1]], positions[ids[2]]},
                                                  effect.radius, at, weights) ||
@@ -1464,7 +1465,7 @@ namespace hdt {
                         }
                         if (!effect.blast && instance.damageApplied &&
                             !BannerDamageTrianglePointPresent({uint8_t(ids[0]), uint8_t(ids[1]), uint8_t(ids[2])},
-                                                              {weights.x(), weights.y(), weights.z()},
+                                                              {weights.x, weights.y, weights.z},
                                                               instance.damageMask)) {
                             continue;
                         }
@@ -1482,7 +1483,7 @@ namespace hdt {
                                 continue;
                             }
                             best = at;
-                            contact = positions[i].lerp(positions[i + 1], along);
+                            contact = Lerp(positions[i], positions[i + 1], along);
                             hit = true;
                             ropeHit = true;
                         }
@@ -1494,13 +1495,13 @@ namespace hdt {
                     RE::bhkPickData pick{};
                     pick.rayOutput.Reset();
                     const float hs = RE::bhkWorld::GetWorldScale();
-                    pick.rayInput.from = RE::hkVector4(convertBt(effect.from * hs));
-                    pick.rayInput.to = RE::hkVector4(convertBt(contact * hs));
+                    pick.rayInput.from = RE::hkVector4(effect.from * hs);
+                    pick.rayInput.to = RE::hkVector4(contact * hs);
                     pick.ray = pick.rayInput.to - pick.rayInput.from;
                     pick.rayInput.enableShapeCollectionFilter = true;
                     pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kClutter);
                     if (!effect.blast && BP::PickBannerSolid(world, pick)) {
-                        const float before = (1 - pick.rayOutput.hitFraction) * (contact - effect.from).length();
+                        const float before = (1 - pick.rayOutput.hitFraction) * (contact - effect.from).Length();
                         if (before > 4.f) {
                             continue;
                         }
@@ -1550,7 +1551,7 @@ namespace hdt {
                     bool influenced = false;
                     for (unsigned i = 5; i < 88 && !influenced; ++i) {
                         influenced = bones[i] && !instance.pose.fixed[i] &&
-                                     BannerMagicFalloff((positions[i] - (effect.blast ? effect.from : contact)).length(),
+                                     BannerMagicFalloff((positions[i] - (effect.blast ? effect.from : contact)).Length(),
                                                         spread) > .000001f;
                     }
                     if (!influenced) {
