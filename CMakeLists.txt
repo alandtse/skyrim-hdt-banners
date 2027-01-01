@@ -57,6 +57,7 @@ set(SOURCES
     src/BannerDegradation.cpp
     src/BannerWall.cpp
     src/SettingsMenu.cpp
+    src/version.rc
 )
 
 include(FetchContent)

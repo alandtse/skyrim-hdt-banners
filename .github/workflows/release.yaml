@@ -95,7 +95,7 @@ jobs:
         run: |
           gh release upload "$TAG" "$ARCHIVE" --clobber
           gh release view "$TAG" --json body --jq .body | sed '/^Co-Authored-By:/d' > notes.md
-          gh release edit "$TAG" --draft=false --notes-file notes.md
+          gh release edit "$TAG" --title "Banner Physics NG ${TAG#v}" --draft=false --notes-file notes.md
 
   # An optional file on the GPU SMP Physics NG page: https://www.nexusmods.com/skyrimspecialedition/mods/199175
   nexus:
@@ -104,12 +104,12 @@ jobs:
     uses: alandtse/nexus-workflows/.github/workflows/upload-nexus-official.yml@main
     with:
       file_group_id: ${{ vars.NEXUS_FILE_GROUP_ID || 'not-set' }}
-      version: ${{ needs.semantic-release.outputs.new_release_version }}-fork
+      version: ${{ needs.semantic-release.outputs.new_release_version }}
       tag_name: ${{ needs.semantic-release.outputs.new_release_git_tag }}
-      artifact_pattern: "BannerPhysics-fork-*.7z"
+      artifact_pattern: "BannerPhysicsNG-*.7z"
       file_category: optional
-      display_name: Banner Physics (modified plugin)
-      description: "Modified plugin for Banner Physics by jpsteel (mod 195831), which must be installed first; let this overwrite BannerPhysics.dll. Requires hdtSMP64 4.2.0-beta.3+. GPL-3.0, source: github.com/alandtse/skyrim-hdt-banners"
+      display_name: Banner Physics NG
+      description: "Modified version of Banner Physics by jpsteel (mod 195831) for SE, AE and VR. Install the original first; let this overwrite BannerPhysics.dll. Requires hdtSMP64 4.2.0-beta.3+. GPL-3.0, source: github.com/alandtse/skyrim-hdt-banners"
       update_mod_version: false
       check_existing: true
       nexus_mod_id: "199175"

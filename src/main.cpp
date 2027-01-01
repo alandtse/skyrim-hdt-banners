@@ -7,7 +7,7 @@
 SKSEPluginInfo(
     .Version = {BANNER_VERSION_MAJOR, BANNER_VERSION_MINOR, BANNER_VERSION_PATCH, 0},
     .Name = "BannerPhysics",
-    .Author = "Banner Physics",
+    .Author = "jpsteel, alandtse",
     .StructCompatibility = SKSE::StructCompatibility::Independent,
     .RuntimeCompatibility = SKSE::VersionIndependence::AddressLibrary
 )
@@ -62,6 +62,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* skse) {
     }
     SKSE::Init(skse, false);
     BP::Settings::Load();
-    logger::info("Banner Physics loaded (Skyrim {})", skse->RuntimeVersion().string());
+    logger::info("Banner Physics NG {}.{}.{} loaded (Skyrim {}); https://github.com/alandtse/skyrim-hdt-banners",
+                 BANNER_VERSION_MAJOR, BANNER_VERSION_MINOR, BANNER_VERSION_PATCH, skse->RuntimeVersion().string());
     return SKSE::GetMessagingInterface()->RegisterListener(SKSEMessageHandler);
 }

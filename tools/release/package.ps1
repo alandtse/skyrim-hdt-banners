@@ -30,7 +30,7 @@ Copy-Item (Join-Path $Bin 'BannerPhysics.dll'), (Join-Path $Bin 'BannerPhysics.p
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $docs 'LICENSE.txt')
 Copy-Item (Join-Path $Bin 'THIRD-PARTY-NOTICES.txt') $docs
 
-$archive = Join-Path (Resolve-Path $Out) "BannerPhysics-fork-$Tag.7z"
+$archive = Join-Path (Resolve-Path $Out) "BannerPhysicsNG-$Tag.7z"
 if (Test-Path $archive) { Remove-Item $archive }
 Push-Location $stage
 try { & $seven a -t7z -mx=9 $archive 'SKSE' 'Docs' | Out-Null; if ($LASTEXITCODE -ne 0) { throw "7z failed ($LASTEXITCODE)" } } finally { Pop-Location }

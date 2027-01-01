@@ -203,10 +203,10 @@ namespace BP {
             return;
         }
         shown = Settings::Current();
-        SKSEMenuFramework::SetSection("Banner Physics");
+        SKSEMenuFramework::SetSection("Banner Physics NG");
         SKSEMenuFramework::AddSectionItem("Settings", Render);
-        EmbedLicenses::AddMenuPage({"Banner Physics was made by jpsteel. This is a modified version, licensed under the "
-                                        "GPL-3.0 and without any warranty.",
+        EmbedLicenses::AddMenuPage({"Banner Physics was made by jpsteel. Banner Physics NG is a modified version, "
+                                        "licensed under the GPL-3.0 and without any warranty.",
                                         "Original: https://github.com/jpsteel/skyrim-hdt-banners",
                                         "This version: https://github.com/alandtse/skyrim-hdt-banners"});
     }

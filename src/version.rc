@@ -1,0 +1,30 @@
+#include <winver.h>
+
+#define STRINGIZE_(x) #x
+#define STRINGIZE(x) STRINGIZE_(x)
+#define VERSION_STRING \
+    STRINGIZE(BANNER_VERSION_MAJOR) "." STRINGIZE(BANNER_VERSION_MINOR) "." STRINGIZE(BANNER_VERSION_PATCH)
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION BANNER_VERSION_MAJOR, BANNER_VERSION_MINOR, BANNER_VERSION_PATCH, 0
+PRODUCTVERSION BANNER_VERSION_MAJOR, BANNER_VERSION_MINOR, BANNER_VERSION_PATCH, 0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "FileDescription", "Banner Physics NG, a modified version of Banner Physics by jpsteel"
+            VALUE "FileVersion", VERSION_STRING
+            VALUE "ProductName", "Banner Physics NG"
+            VALUE "ProductVersion", VERSION_STRING
+            VALUE "LegalCopyright", "GPL-3.0"
+            VALUE "Comments", "https://github.com/alandtse/skyrim-hdt-banners"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
