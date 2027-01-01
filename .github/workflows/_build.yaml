@@ -60,7 +60,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path staging | Out-Null
           Copy-Item "build/RelWithDebInfo/BannerPhysics.dll" staging/
           Copy-Item "build/RelWithDebInfo/BannerPhysics.pdb" staging/ -ErrorAction SilentlyContinue
-          Copy-Item "build/THIRD-PARTY-NOTICES.txt" staging/
+          Copy-Item "build/Docs/BannerPhysics/THIRD-PARTY-NOTICES.txt" staging/
 
       - name: Upload binaries
         uses: actions/upload-artifact@v7

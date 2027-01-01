@@ -60,7 +60,7 @@ set(SOURCES
 )
 
 include(FetchContent)
-FetchContent_Declare(EmbedLicenses GIT_REPOSITORY https://github.com/alandtse/embed-licenses.git GIT_TAG v0.1.0)
+FetchContent_Declare(EmbedLicenses GIT_REPOSITORY https://github.com/alandtse/embed-licenses.git GIT_TAG v0.2.2)
 FetchContent_MakeAvailable(EmbedLicenses)
 
 add_library(${PROJECT_NAME} SHARED ${SOURCES})
