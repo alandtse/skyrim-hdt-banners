@@ -1,4 +1,4 @@
-#include "BannerCollision.h"
+#include "BannerSweep.h"
 #include "BannerRuntime.h"
 #include "PhysicsBone.h"
 
@@ -301,28 +301,17 @@ namespace hdt {
                 if (!clothBounds.overlaps(actorBounds)) {
                     continue;
                 }
-                auto detect = [&](const std::array<size_t, 3>& indices, const BannerActorCapsule& before,
-                                  const BannerActorCapsule& current, float elapsed, RE::EnchantmentItem* enchantment) {
-                    if (!bones[indices[0]] || !bones[indices[1]] || !bones[indices[2]] ||
-                        !banner.pose.whole(indices[0], indices[1], indices[2])) {
-                        return;
-                    }
-                    const std::array<RE::NiPoint3, 3> start{starts[indices[0]], starts[indices[1]], starts[indices[2]]};
-                    const std::array<RE::NiPoint3, 3> end{positions[indices[0]], positions[indices[1]],
-                                                       positions[indices[2]]};
+                const auto struck = [&](const std::array<size_t, 3>& indices, const std::array<float, 3>& weights,
+                                        const BannerActorCapsule& before, const BannerActorShape& shape) {
+                    const auto& current = shape.capsule;
                     const std::array<uint8_t, 3> ids{static_cast<uint8_t>(indices[0]), static_cast<uint8_t>(indices[1]),
                                                      static_cast<uint8_t>(indices[2])};
-                    BannerSweptActorContact contact;
-                    if (!SweepBannerActorTriangle(before, current, start, end, contact)) {
-                        return;
-                    }
                     if (banner.damageApplied &&
-                        !BannerDamageTrianglePointPresent(
-                            ids, {contact.weights.x, contact.weights.y, contact.weights.z}, banner.damageMask)) {
+                        !BannerDamageTrianglePointPresent(ids, weights, banner.damageMask)) {
                         return;
                     }
                     if (std::max((current.a - before.a).SqrLength(), (current.b - before.b).SqrLength()) >
-                        625.0f * elapsed * elapsed) {
+                        625.0f * dt * dt) {
                         auto* eligible = FindBannerStringData(banner.root.get(), "BP_BannerDamageShapes");
                         if (eligible && eligible->value && *eligible->value) {
                             auto* cell = owner->GetParentCell();
@@ -346,11 +335,18 @@ namespace hdt {
                                 state.lastHitActor = ref->GetFormID();
                                 state.lastHitSwing = attackCycle.serial;
                                 if (indices[0] < 75) {
-                                    ApplyBannerEnchantmentHit(enchantment, banner.reference);
+                                    ApplyBannerEnchantmentHit(shape.enchantment, banner.reference);
                                 }
                             }
                             QueueBannerTear(owner->GetFormID(), before.a, before.b, current.a, current.b, state.hits);
                         }
+                    }
+                };
+                BannerSweepTriangles cloth;
+                const auto add = [&](const std::array<size_t, 3>& indices) {
+                    if (bones[indices[0]] && bones[indices[1]] && bones[indices[2]] &&
+                        banner.pose.whole(indices[0], indices[1], indices[2])) {
+                        cloth.add(indices, starts, positions);
                     }
                 };
                 for (size_t i = bodyCapsuleCount; i < capsules.size(); ++i) {
@@ -363,19 +359,24 @@ namespace hdt {
                                  (capsules[i].capsule.b - before.b).SqrLength()) <= 625.0f * dt * dt) {
                         continue;
                     }
-                    for (size_t row = 0; row < 14; row += gridStep) {
-                        for (size_t col = 0; col < 4; col += gridStep) {
-                            const size_t a = row * 5 + col, b = a + gridStep, c = a + 5 * gridStep, d = c + gridStep;
-                            detect({a, b, c}, before, capsules[i].capsule, dt, capsules[i].enchantment);
-                            detect({b, d, c}, before, capsules[i].capsule, dt, capsules[i].enchantment);
+                    if (cloth.empty()) {
+                        for (size_t row = 0; row < 14; row += gridStep) {
+                            for (size_t col = 0; col < 4; col += gridStep) {
+                                const size_t a = row * 5 + col, b = a + gridStep, c = a + 5 * gridStep, d = c + gridStep;
+                                add({a, b, c});
+                                add({b, d, c});
+                            }
+                        }
+                        for (size_t index = 75; index < 88; ++index) {
+                            if (!bones[index] || banner.pose.fixed[index]) {
+                                continue;
+                            }
+                            add({index, index, index});
                         }
                     }
-                    for (size_t index = 75; index < 88; ++index) {
-                        if (!bones[index] || banner.pose.fixed[index]) {
-                            continue;
-                        }
-                        detect({index, index, index}, before, capsules[i].capsule, dt, capsules[i].enchantment);
-                    }
+                    cloth.sweep(before, capsules[i].capsule, [&](const auto& indices, const auto& weights) {
+                        struck(indices, weights, before, capsules[i]);
+                    });
                 }
                 for (size_t index = 0; index < bones.size(); ++index) {
                     if (bones[index]) {
